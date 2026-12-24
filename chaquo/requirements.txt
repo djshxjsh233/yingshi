@@ -1,0 +1,8 @@
+lxml
+ujson
+pyquery
+requests
+cachetools
+pycryptodome
+beautifulsoup4
+pyquery==2.0.0
