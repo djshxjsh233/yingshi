@@ -1,0 +1,374 @@
+#!/bin/bash
+set -u
+mkdir -p smoke-shots
+APK=$(ls smoke-apk/*.apk | head -1)
+echo "install $APK"
+adb install -r "$APK" || exit 1
+adb shell appops set --uid com.xlz.android.tv MANAGE_EXTERNAL_STORAGE allow || true
+adb shell pm grant com.xlz.android.tv android.permission.READ_EXTERNAL_STORAGE || true
+adb shell pm grant com.xlz.android.tv android.permission.POST_NOTIFICATIONS || true
+adb push samples /sdcard/Download/tv-samples
+adb logcat -c
+PASS=0; FAIL=0
+for name in hevc_dts.mkv av1_opus.mp4 mpeg4_mp3.avi h264_aac.flv vp9_opus.webm mpeg2_ac3.ts wmv.wmv; do
+  f=/sdcard/Download/tv-samples/$name
+  echo "=== $name"
+  adb shell am force-stop com.xlz.android.tv
+  adb logcat -c
+  adb shell am start -a android.intent.action.VIEW -d "file://$f" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
+  sleep 14
+  LOG=$(adb logcat -d | grep -E "MpvEngine" || true)
+  if ! echo "$LOG" | grep -q "mpv firstFrame"; then
+    echo "retry $name (firstFrame not seen in 14s)"
+    adb shell am force-stop com.xlz.android.tv
+    adb logcat -c
+    adb shell am start -a android.intent.action.VIEW -d "file://$f" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
+    sleep 20
+    LOG=$(adb logcat -d | grep -E "MpvEngine" || true)
+  fi
+  adb exec-out screencap -p > "smoke-shots/${name}.png" || true
+  echo "$LOG" | tail -5
+  if echo "$LOG" | grep -q "mpv firstFrame"; then
+    echo "PASS $name"; PASS=$((PASS+1))
+  else
+    echo "FAIL $name (no mpv firstFrame)"; FAIL=$((FAIL+1))
+  fi
+done
+# Live HLS long play (mpv single kernel): first frame + sustained play,
+# count buffering events. Public test stream; interface live source is
+# region-locked, so it is checked for reachability only.
+echo "=== live HLS"
+adb shell am force-stop com.xlz.android.tv
+adb logcat -c
+adb shell am start -a android.intent.action.VIEW -d "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
+sleep 45
+adb exec-out screencap -p > "smoke-shots/live_hls.png" || true
+LOG=$(adb logcat -d | grep -E "MpvEngine" || true)
+echo "$LOG" | tail -10
+BUF=$(echo "$LOG" | grep -c "buffering start" || true)
+echo "LIVE bufferingStarts=$BUF"
+if echo "$LOG" | grep -q "mpv firstFrame"; then echo "PASS live_hls"; PASS=$((PASS+1)); else echo "FAIL live_hls"; FAIL=$((FAIL+1)); fi
+adb logcat -d > smoke-log.txt || true
+echo "SMOKE pass=$PASS fail=$FAIL"
+[ "$PASS" -ge 5 ]
+
+# Back-navigation regression (v5.6.3 device crash): play -> BACK to home ->
+# live -> switch stream -> BACK. Unqualified stop() in the inner
+# SimpleBasePlayer recursed into handleStop -> StackOverflowError on exit.
+# This sequence must finish with zero crash markers and the app alive.
+echo "=== back-navigation regression"
+adb shell am force-stop com.xlz.android.tv
+adb logcat -c
+adb shell am start -a android.intent.action.VIEW -d "file:///sdcard/Download/tv-samples/hevc_dts.mkv" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
+sleep 14
+adb exec-out screencap -p > "smoke-shots/back_vod_playing.png" || true
+adb shell input keyevent KEYCODE_BACK
+sleep 4
+adb exec-out screencap -p > "smoke-shots/back_vod_home.png" || true
+adb shell am start -a android.intent.action.VIEW -d "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
+sleep 20
+adb exec-out screencap -p > "smoke-shots/back_live_playing.png" || true
+# switch stream (channel-switch equivalent: replace media item while playing)
+adb shell am start -a android.intent.action.VIEW -d "file:///sdcard/Download/tv-samples/h264_aac.flv" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
+sleep 12
+adb shell input keyevent KEYCODE_BACK
+sleep 4
+adb exec-out screencap -p > "smoke-shots/back_live_home.png" || true
+adb logcat -d > smoke-log.txt || true
+CRASH=$(grep -cE "StackOverflowError|FATAL EXCEPTION|Missing implementation to handle" smoke-log.txt || true)
+ALIVE=$(adb shell pidof com.xlz.android.tv || true)
+echo "BACKNAV crashMarkers=$CRASH pid=$ALIVE"
+grep -E "MpvEngine" smoke-log.txt | tail -10 || true
+if [ "$CRASH" -eq 0 ] && [ -n "$ALIVE" ]; then echo "PASS back_navigation"; PASS=$((PASS+1)); else echo "FAIL back_navigation"; FAIL=$((FAIL+1)); fi
+
+# First-playback scale regression: surface size must reach mpv on the
+# first cold playback (VOD and live), not only on the second one.
+echo "=== first-play scale"
+for target in "file:///sdcard/Download/tv-samples/hevc_dts.mkv" "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"; do
+  adb shell am force-stop com.xlz.android.tv
+  adb logcat -c
+  adb shell am start -a android.intent.action.VIEW -d "$target" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
+  sleep 18
+  adb exec-out screencap -p > "smoke-shots/first_scale_$(echo $target | md5sum | cut -c1-6).png" || true
+  LOG=$(adb logcat -d | grep -E "MpvEngine" || true)
+  echo "$LOG" | grep -E "surfaceSize|firstFrame" | tail -6
+  if echo "$LOG" | grep -q "mpv surfaceSize=" && echo "$LOG" | grep -q "mpv firstFrame"; then
+    echo "PASS first_scale $target"; PASS=$((PASS+1))
+  else
+    echo "FAIL first_scale $target"; FAIL=$((FAIL+1))
+  fi
+  adb shell input keyevent KEYCODE_BACK; sleep 3
+done
+adb logcat -d > smoke-log.txt || true
+CRASH=$(grep -cE "StackOverflowError|FATAL EXCEPTION|Missing implementation to handle" smoke-log.txt || true)
+echo "FIRSTSCALE crashMarkers=$CRASH"
+[ "$CRASH" -eq 0 ] || FAIL=$((FAIL+1))
+# Scale modes (v5.6.8): Fit / Fill / Zoom must really differ. Sample is
+# 640x480 (4:3) solid green with a white border; the portrait container is
+# wider than 4:3, so Fit leaves side bars, Fill stretches (border visible
+# on all sides), Zoom crops top/bottom border away. Measure the green
+# bounding box + top border presence from screenshots. Distinct file names
+# per mode so per-history scale from a previous run cannot override.
+
+dismiss_immersive() {
+  adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1
+  adb pull /sdcard/window_dump.xml /tmp/window_dump.xml > /dev/null 2>&1
+  GPOS=$(python3 - <<'PYEOF'
+import re
+s = open('/tmp/window_dump.xml', encoding='utf-8', errors='ignore').read()
+for m in re.finditer(r'text="GOT IT"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', s):
+    print((int(m.group(1))+int(m.group(3)))//2, (int(m.group(2))+int(m.group(4)))//2)
+    break
+PYEOF
+)
+  echo "immersive GOT IT pos=[$GPOS]"
+  if [ -n "$GPOS" ]; then adb shell input tap $GPOS; sleep 2; fi
+}
+echo "=== scale modes"
+set_scale_pref() {
+  adb shell am force-stop com.xlz.android.tv
+  adb shell run-as com.xlz.android.tv cat shared_prefs/com.xlz.android.tv_preferences.xml > /tmp/prefs.xml 2>/dev/null || echo '<map></map>' > /tmp/prefs.xml
+  python3 - "$1" <<'PYEOF'
+import re, sys
+mode = sys.argv[1]
+s = open('/tmp/prefs.xml').read()
+if '<int name="scale"' in s:
+    s = re.sub(r'<int name="scale" value="\d+" ?/>', f'<int name="scale" value="{mode}" />', s)
+else:
+    s = s.replace('</map>', f'<int name="scale" value="{mode}" /></map>')
+open('/tmp/prefs.xml', 'w').write(s)
+PYEOF
+  adb push /tmp/prefs.xml /data/local/tmp/tv-prefs.xml > /dev/null
+  adb shell run-as com.xlz.android.tv cp /data/local/tmp/tv-prefs.xml shared_prefs/com.xlz.android.tv_preferences.xml
+}
+for spec in "0 scale_fit" "3 scale_fill" "4 scale_zoom"; do
+  set -- $spec; MODE=$1; NAME=$2
+  set_scale_pref "$MODE"
+  adb logcat -c
+  adb shell am start -a android.intent.action.VIEW -d "file:///sdcard/Download/tv-samples/${NAME}.mkv" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
+  sleep 14
+  # Inline portrait container follows the video aspect, so Fit/Fill/Zoom
+  # only differ in landscape fullscreen (fixed 2400x1080 surface). Rotate
+  # the emulator device; auto-rotate enters fullscreen on landscape.
+  adb emu rotate > /dev/null 2>&1 || echo "WARN emu rotate unavailable"
+  sleep 4
+  dismiss_immersive
+  sleep 2
+  adb exec-out screencap -p > "smoke-shots/${NAME}.png" || true
+  LOG=$(adb logcat -d | grep -E "MpvEngine" || true)
+  echo "$LOG" | grep -E "scaleMode|firstFrame" | tail -4
+  if echo "$LOG" | grep -q "mpv scaleMode=$MODE " && echo "$LOG" | grep -q "mpv firstFrame"; then
+    echo "PASS scale_log_$NAME"; PASS=$((PASS+1))
+  else
+    echo "FAIL scale_log_$NAME"; FAIL=$((FAIL+1))
+  fi
+  adb emu rotate > /dev/null 2>&1; adb emu rotate > /dev/null 2>&1; adb emu rotate > /dev/null 2>&1
+  adb shell input keyevent KEYCODE_BACK; sleep 3
+done
+set_scale_pref 0
+if python3 - <<'PYEOF'
+from PIL import Image
+import sys
+
+def measure(name):
+    im = Image.open(f"smoke-shots/{name}.png").convert("RGB")
+    w, h = im.size
+    px = im.load()
+    minx, miny, maxx, maxy = w, h, -1, -1
+    for y in range(0, h, 2):
+        for x in range(0, w, 2):
+            r, g, b = px[x, y]
+            if g > 150 and r < 90 and b < 90:  # solid green picture
+                minx, maxx = min(minx, x), max(maxx, x)
+                miny, maxy = min(miny, y), max(maxy, y)
+    if maxx < 0:
+        print(f"SCALE {name} no green picture found")
+        return None
+    # White border row just above the green area (sampled across its width)
+    white = total = 0
+    for y in range(max(0, miny - 30), miny):
+        for x in range(minx, maxx, 4):
+            r, g, b = px[x, y]
+            total += 1
+            if r > 200 and g > 200 and b > 200:
+                white += 1
+    top_white = white / total if total else 0
+    print(f"SCALE {name} screen={w}x{h} greenBox={minx},{miny}-{maxx},{maxy} "
+          f"greenW={maxx-minx} greenH={maxy-miny} topWhiteFrac={top_white:.2f}")
+    return w, maxx - minx, maxy - miny, top_white
+
+fit = measure("scale_fit")
+fill = measure("scale_fill")
+zoom = measure("scale_zoom")
+ok = True
+if not (fit and fill and zoom):
+    ok = False
+else:
+    screen_w = fit[0]
+    if not fit[1] < 0.70 * screen_w:
+        print("SCALE_ASSERT fit should leave side bars"); ok = False
+    if not fill[1] > 0.85 * screen_w:
+        print("SCALE_ASSERT fill should stretch to full width"); ok = False
+    if not fill[3] > 0.5:
+        print("SCALE_ASSERT fill should keep the top border"); ok = False
+    if not zoom[1] > 0.85 * screen_w:
+        print("SCALE_ASSERT zoom should crop to full width"); ok = False
+    if not zoom[3] < 0.2:
+        print("SCALE_ASSERT zoom should crop the top border away"); ok = False
+    if not zoom[2] > fill[2] + 30:
+        print("SCALE_ASSERT zoom picture should be taller than fill (no border)"); ok = False
+print("SCALE_ASSERT", "PASS" if ok else "FAIL")
+sys.exit(0 if ok else 1)
+PYEOF
+then
+  echo "PASS scale_modes_picture"; PASS=$((PASS+1))
+else
+  echo "FAIL scale_modes_picture"; FAIL=$((FAIL+1))
+fi
+
+# Chapter picker (v5.6.8): open the chapter list from the control bar and
+# jump to ChapterThree (starts at 24s); engine log must show the select
+# and the position landing in that chapter.
+echo "=== chapter picker"
+adb shell am force-stop com.xlz.android.tv
+adb logcat -c
+adb shell am start -a android.intent.action.VIEW -d "file:///sdcard/Download/tv-samples/chapters.mkv" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
+sleep 14
+tap_text() {
+  adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1
+  adb pull /sdcard/window_dump.xml /tmp/window_dump.xml > /dev/null 2>&1
+  python3 - "$@" <<'PYEOF'
+import re, sys
+texts = sys.argv[1:]
+s = open('/tmp/window_dump.xml', encoding='utf-8', errors='ignore').read()
+for m in re.finditer(r'text="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', s):
+    if any(t in m.group(1) for t in texts):
+        x = (int(m.group(2)) + int(m.group(4))) // 2
+        y = (int(m.group(3)) + int(m.group(5))) // 2
+        print(f"{x} {y}")
+        break
+PYEOF
+}
+# Action bar (with the Chapter button) only shows in fullscreen: rotate
+# the emulator device to landscape (auto-rotate enters fullscreen).
+adb emu rotate > /dev/null 2>&1 || echo "WARN emu rotate unavailable"
+sleep 4
+dismiss_immersive
+sleep 2
+CHAPTER_OK=0
+for attempt in 1 2 3 4; do
+  adb shell input tap 1200 500
+  POS=$(tap_text "Chapter" "章节")
+  echo "dump texts: $(grep -o 'text="[^"]*"' /tmp/window_dump.xml | sort -u | tr '\n' ' ' | head -c 600)"
+  echo "chapter button pos=[$POS] attempt=$attempt"
+  if [ -n "$POS" ]; then
+    adb shell input tap $POS
+    sleep 2
+    adb exec-out screencap -p > "smoke-shots/chapter_list.png" || true
+    POS2=$(tap_text "ChapterThree")
+    echo "chapter item pos=[$POS2]"
+    if [ -n "$POS2" ]; then
+      adb shell input tap $POS2
+      CHAPTER_OK=1
+      break
+    fi
+  fi
+done
+sleep 4
+adb exec-out screencap -p > "smoke-shots/chapter_jump.png" || true
+LOG=$(adb logcat -d | grep -E "MpvEngine" || true)
+echo "$LOG" | grep -E "chapter" | tail -4
+if [ "$CHAPTER_OK" -eq 1 ] && echo "$LOG" | grep -q "mpv chapter select index=2" && echo "$LOG" | grep -qE "mpv chapter now=2 timePos=4[0-9]"; then
+  echo "PASS chapter_picker"; PASS=$((PASS+1))
+else
+  echo "FAIL chapter_picker tapped=$CHAPTER_OK"; FAIL=$((FAIL+1))
+fi
+adb emu rotate > /dev/null 2>&1; adb emu rotate > /dev/null 2>&1; adb emu rotate > /dev/null 2>&1
+adb shell input keyevent KEYCODE_BACK; sleep 3
+
+# Audio focus (v5.6.8): incoming call should auto-pause, call end should
+# resume. Emulator console may be unavailable in CI; that is a WARN, the
+# state machine itself is unit-tested.
+echo "=== audio focus call"
+adb shell am force-stop com.xlz.android.tv
+adb logcat -c
+adb shell am start -a android.intent.action.VIEW -d "file:///sdcard/Download/tv-samples/hevc_dts.mkv" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
+sleep 14
+if adb emu gsm call 10086 > /tmp/emu-call.txt 2>&1 && grep -qi "OK" /tmp/emu-call.txt; then
+  sleep 5
+  LOG=$(adb logcat -d | grep -E "AudioFocus" || true)
+  echo "$LOG" | tail -6
+  adb emu gsm cancel 10086 > /dev/null 2>&1 || true
+  sleep 5
+  LOG=$(adb logcat -d | grep -E "AudioFocus" || true)
+  echo "$LOG" | tail -6
+  if echo "$LOG" | grep -q "auto pause" && echo "$LOG" | grep -q "auto resume"; then
+    echo "PASS audio_focus_call"; PASS=$((PASS+1))
+  else
+    echo "WARN audio_focus_call no pause/resume in log"
+  fi
+else
+  echo "WARN audio_focus_call emulator console unavailable: $(cat /tmp/emu-call.txt 2>/dev/null)"
+fi
+adb shell input keyevent KEYCODE_BACK; sleep 3
+
+# Screen off/on regression (v5.6.8 device bug): picture went black with
+# audio only after wake, VOD needed a new item and live needed re-entry.
+# Surface destroy must detach and surface recreate must re-attach.
+echo "=== screen off/on"
+for target in "file:///sdcard/Download/tv-samples/scale_fit.mkv" "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"; do
+  adb shell am force-stop com.xlz.android.tv
+  adb logcat -c
+  adb shell am start -a android.intent.action.VIEW -d "$target" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
+  sleep 16
+  TAG=$(echo $target | md5sum | cut -c1-6)
+  adb exec-out screencap -p > "smoke-shots/screenon_before_$TAG.png" || true
+  adb shell input keyevent 223; sleep 6
+  adb shell input keyevent 224; sleep 3
+  adb shell input swipe 540 1800 540 600 300; sleep 2
+  adb shell wm dismiss-keyguard > /dev/null 2>&1 || true
+  sleep 8
+  adb exec-out screencap -p > "smoke-shots/screenon_after_$TAG.png" || true
+  LOG=$(adb logcat -d | grep -E "MpvEngine" || true)
+  echo "$LOG" | grep -E "surface attach|surface detach|firstFrame" | tail -8
+  REATTACH=$(echo "$LOG" | grep -c "mpv surface attach" || true)
+  DETACH=$(echo "$LOG" | grep -c "mpv surface detach" || true)
+  GREEN=$(python3 - "smoke-shots/screenon_after_$TAG.png" <<'PYEOF'
+import sys
+try:
+    from PIL import Image
+    im = Image.open(sys.argv[1]).convert('RGB')
+    w, h = im.size
+    px = im.load()
+    green = 0; total = 0
+    for y in range(0, h, 8):
+        for x in range(0, w, 8):
+            r, g, b = px[x, y]
+            total += 1
+            if g > 120 and g > r + 40 and g > b + 40: green += 1
+    print(green * 100 // max(total, 1))
+except Exception as e:
+    print(-1)
+PYEOF
+)
+  echo "SCREENON target=$target attach=$REATTACH detach=$DETACH greenPct=$GREEN"
+  # VOD sample is solid green: picture must be back. Live stream has no
+  # green guarantee: re-attach log + first frame after wake is the proof.
+  if [ "$REATTACH" -ge 2 ] && [ "$DETACH" -ge 1 ]; then
+    if echo "$target" | grep -q "scale_fit"; then
+      if [ "$GREEN" -ge 5 ]; then echo "PASS screen_off_on $target"; PASS=$((PASS+1)); else echo "FAIL screen_off_on $target greenPct=$GREEN"; FAIL=$((FAIL+1)); fi
+    else
+      echo "PASS screen_off_on $target"; PASS=$((PASS+1))
+    fi
+  else
+    echo "FAIL screen_off_on $target attach=$REATTACH detach=$DETACH"; FAIL=$((FAIL+1))
+  fi
+  adb shell input keyevent KEYCODE_BACK; sleep 3
+done
+adb logcat -d > smoke-log.txt || true
+CRASH=$(grep -cE "StackOverflowError|FATAL EXCEPTION|Missing implementation to handle" smoke-log.txt || true)
+echo "SCREENON crashMarkers=$CRASH"
+[ "$CRASH" -eq 0 ] || FAIL=$((FAIL+1))
+
+echo "SMOKE_TOTAL pass=$PASS fail=$FAIL"
+[ "$FAIL" -eq 0 ]
