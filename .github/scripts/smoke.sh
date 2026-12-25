@@ -370,5 +370,79 @@ CRASH=$(grep -cE "StackOverflowError|FATAL EXCEPTION|Missing implementation to h
 echo "SCREENON crashMarkers=$CRASH"
 [ "$CRASH" -eq 0 ] || FAIL=$((FAIL+1))
 
+
+# Home return / PiP + paused Home regression (v5.6.11 device bug: black
+# picture with audio after Home->return and screen off/on; screen path
+# is covered above, Home was not). Playing Home enters PiP (default
+# background mode); returning must re-attach the surface and the picture
+# must be non-black and moving in two screenshots seconds apart.
+# Paused Home must not enter PiP, and returning + play must restore.
+echo "=== home return / paused home"
+picture_moving() {
+  python3 - "$1" "$2" <<'PYEOF'
+import sys
+try:
+    from PIL import Image
+    def stats(path):
+        im = Image.open(path).convert('RGB')
+        w, h = im.size
+        crop = im.crop((w//4, h//4, 3*w//4, 3*h//4)).resize((80, 80))
+        px = list(crop.getdata())
+        nonblack = sum(1 for r, g, b in px if r + g + b > 90) * 100 // len(px)
+        return px, nonblack
+    a, na = stats(sys.argv[1]); b, nb = stats(sys.argv[2])
+    diff = sum(1 for x, y in zip(a, b) if abs(x[0]-y[0]) + abs(x[1]-y[1]) + abs(x[2]-y[2]) > 60) * 100 // len(a)
+    print(f"PICTURE nonblack={na}/{nb} diffPct={diff}")
+    sys.exit(0 if na >= 20 and nb >= 20 and diff >= 3 else 1)
+except Exception as e:
+    print(f"PICTURE check error {e}")
+    sys.exit(1)
+PYEOF
+}
+adb shell am force-stop com.xlz.android.tv
+adb logcat -c
+adb shell am start -a android.intent.action.VIEW -d "file:///sdcard/Download/tv-samples/chapters.mkv" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
+sleep 14
+adb shell input keyevent KEYCODE_HOME; sleep 6
+adb exec-out screencap -p > "smoke-shots/home_pip.png" || true
+adb shell monkey -p com.xlz.android.tv -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1 || true
+sleep 6
+adb exec-out screencap -p > "smoke-shots/home_return1.png" || true
+sleep 4
+adb exec-out screencap -p > "smoke-shots/home_return2.png" || true
+LOG=$(adb logcat -d | grep -E "MpvEngine" || true)
+echo "$LOG" | grep -E "surface attach|surface detach|surface verify" | tail -10
+ATTACH=$(echo "$LOG" | grep -c "mpv surface attach" || true)
+echo "HOME_RETURN attach=$ATTACH"
+if [ "$ATTACH" -ge 2 ] && picture_moving smoke-shots/home_return1.png smoke-shots/home_return2.png; then
+  echo "PASS home_return"; PASS=$((PASS+1))
+else
+  echo "FAIL home_return attach=$ATTACH"; FAIL=$((FAIL+1))
+fi
+# Paused Home: no PiP, return + play restores a moving picture.
+adb shell input keyevent 127; sleep 3
+adb shell input keyevent KEYCODE_HOME; sleep 5
+adb exec-out screencap -p > "smoke-shots/paused_home.png" || true
+PIP=$(adb shell dumpsys activity activities 2>/dev/null | grep -ci "pictureInPicture" || true)
+adb shell monkey -p com.xlz.android.tv -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1 || true
+sleep 5
+adb shell input keyevent 126; sleep 4
+adb exec-out screencap -p > "smoke-shots/paused_return1.png" || true
+sleep 4
+adb exec-out screencap -p > "smoke-shots/paused_return2.png" || true
+LOG=$(adb logcat -d | grep -E "MpvEngine" || true)
+echo "$LOG" | grep -E "surface attach|surface detach|surface verify" | tail -10
+echo "PAUSED_HOME pipMarkers=$PIP"
+if picture_moving smoke-shots/paused_return1.png smoke-shots/paused_return2.png; then
+  echo "PASS paused_home_return"; PASS=$((PASS+1))
+else
+  echo "FAIL paused_home_return"; FAIL=$((FAIL+1))
+fi
+adb shell input keyevent KEYCODE_BACK; sleep 3
+adb logcat -d > smoke-log.txt || true
+CRASH=$(grep -cE "StackOverflowError|FATAL EXCEPTION|Missing implementation to handle" smoke-log.txt || true)
+echo "HOME crashMarkers=$CRASH"
+[ "$CRASH" -eq 0 ] || FAIL=$((FAIL+1))
+
 echo "SMOKE_TOTAL pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]

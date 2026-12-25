@@ -76,6 +76,17 @@ public class MpvPlayerEngine implements PlayerEngine, MPVLib.EventObserver {
     private int surfaceWidth;
     private int surfaceHeight;
     private SurfaceHolder surfaceHolder;
+    /** Last holder the UI asked us to render into, and whether it
+     *  still wants output there. Real-device timing (HyperOS PiP /
+     *  screen-off) can destroy+recreate the surface in any order
+     *  relative to onStop/onResume and PlayerView setPlayer calls,
+     *  so attach/detach must be driven by this desired state plus
+     *  the poll watchdog, not by any single callback firing. */
+    private SurfaceHolder desiredHolder;
+    private boolean outputWanted;
+    private Surface attachedSurface;
+    private boolean userDisabledVideo;
+    private int attachRetry;
     private String savedVid;
     private long lastAdvancePosMs = -1;
     private long lastAdvanceAtMs;
@@ -91,7 +102,9 @@ public class MpvPlayerEngine implements PlayerEngine, MPVLib.EventObserver {
             // the picture stayed black until a new item was loaded.
             // Re-attach here, on the surface's own lifecycle, VOD and
             // live alike.
-            attachToSurface(holder, "surfaceCreated");
+            if (outputWanted && holder == desiredHolder) attachToSurface(holder, "surfaceCreated");
+            else Log.i(TAG, "mpv surfaceCreated ignored wanted=" + outputWanted
+                    + " desired=" + (holder == desiredHolder));
         }
 
         @Override
@@ -103,6 +116,14 @@ public class MpvPlayerEngine implements PlayerEngine, MPVLib.EventObserver {
             // attach time, so the first playback is scaled wrong and only
             // the next playback (surface already correctly sized) looks
             // right. Forward every change, VOD and live alike.
+            // surfaceChanged is also the retry signal when an earlier
+            // attach was deferred on an invalid surface, and when the
+            // holder quietly swapped in a new Surface (PiP resize on
+            // some OEMs) without a destroy/create pair.
+            if (outputWanted && holder == desiredHolder
+                    && (!surfaceReady || holder.getSurface() != attachedSurface)) {
+                attachToSurface(holder, "surfaceChanged");
+            }
             applySurfaceSize(width, height);
         }
 
@@ -111,7 +132,7 @@ public class MpvPlayerEngine implements PlayerEngine, MPVLib.EventObserver {
             // Drop the video track before the surface dies or mpv's VO
             // keeps rendering into a dead surface and never recovers on
             // the recreated one (black picture, audio only).
-            if (holder == surfaceHolder) detachFromSurface("surfaceDestroyed");
+            if (holder == surfaceHolder || holder == desiredHolder) detachFromSurface("surfaceDestroyed");
         }
     };
 
@@ -119,24 +140,40 @@ public class MpvPlayerEngine implements PlayerEngine, MPVLib.EventObserver {
         if (mpv == null || holder == null) return;
         Surface surface = holder.getSurface();
         if (surface == null || !surface.isValid()) {
+            // Deferred is not dropped: retry until the surface is
+            // valid (bounded), surfaceCreated/surfaceChanged and the
+            // poll watchdog are further backstops. The old code
+            // returned here and nothing ever retried, which is a
+            // black picture with audio on real-device timing.
             Log.i(TAG, "mpv surface attach deferred invalid reason=" + reason);
+            scheduleAttachRetry(holder, reason);
             return;
         }
+        attachRetry = 0;
         if (surfaceHolder != holder) {
             if (surfaceHolder != null) surfaceHolder.removeCallback(surfaceCallback);
             surfaceHolder = holder;
             holder.addCallback(surfaceCallback);
         }
+        boolean wasReady = surfaceReady;
+        boolean surfaceSwapped = attachedSurface != null && attachedSurface != surface;
         mpv.attachSurface(surface);
+        attachedSurface = surface;
         // Only after mpv moved to the holder surface may a previous
         // TextureView Surface we own be released.
         releaseOwnedSurface();
-        // Surface first, then re-enable the video track detach switched
-        // off (restore the user's chosen track, not always auto), then
-        // force the window back (Easy-live proven order).
-        mpv.setPropertyString("vid", savedVid != null ? savedVid : "auto");
+        String targetVid = userDisabledVideo ? "no" : (savedVid != null ? savedVid : "auto");
+        // Force the VO to rebuild onto this surface. After a detach
+        // that raced the return, mpv may still report vid=<target>
+        // (the vid=no never landed in the core), so writing the same
+        // value back is a no-op and the VO stays bound to the dead
+        // surface: audio over black. Toggle through vid=no first on
+        // every re-attach with a file loaded.
+        if (fileLoaded && !userDisabledVideo && (!wasReady || surfaceSwapped)) {
+            mpv.setPropertyString("vid", "no");
+        }
+        mpv.setPropertyString("vid", targetVid);
         mpv.setOptionString("force-window", "yes");
-        boolean wasReady = surfaceReady;
         surfaceReady = true;
         firstFrame = false;
         android.graphics.Rect frame = holder.getSurfaceFrame();
@@ -147,28 +184,68 @@ public class MpvPlayerEngine implements PlayerEngine, MPVLib.EventObserver {
         if (fileLoaded && !playWhenReady) {
             mpv.command(new String[]{"seek", "0", "relative", "exact"});
         }
-        Log.i(TAG, "mpv surface attach reason=" + reason + " reattach=" + !wasReady);
+        Log.i(TAG, "mpv surface attach reason=" + reason + " reattach=" + !wasReady
+                + " swapped=" + surfaceSwapped + " vid=" + targetVid);
+    }
+
+    private void scheduleAttachRetry(SurfaceHolder holder, String reason) {
+        if (attachRetry >= 50) {
+            Log.w(TAG, "mpv surface attach retry exhausted reason=" + reason);
+            return;
+        }
+        int attempt = ++attachRetry;
+        handler.postDelayed(() -> {
+            if (released || !outputWanted || holder != desiredHolder || surfaceReady) return;
+            Log.i(TAG, "mpv surface attach retry=" + attempt + " reason=" + reason);
+            attachToSurface(holder, reason + "-retry");
+        }, 120);
+    }
+
+    /** Self-heal, called from the 500ms poll: if the UI wants output
+     *  and a file is loaded but mpv is not actually rendering into
+     *  the desired holder's current valid surface (missed callback,
+     *  deferred attach, vid left at no, surface swapped under us),
+     *  re-attach. This makes every callback ordering converge. */
+    private void verifySurfaceOutput() {
+        if (mpv == null || !outputWanted || !fileLoaded || userDisabledVideo) return;
+        if (desiredHolder == null) {
+            // TextureView/wallpaper output has no holder to verify.
+            if (!surfaceReady) Log.w(TAG, "mpv surface verify noHolder notReady");
+            return;
+        }
+        Surface surface = desiredHolder.getSurface();
+        if (surface == null || !surface.isValid()) return;
+        String vid = mpv.getPropertyString("vid");
+        if (!surfaceReady || attachedSurface != surface || "no".equals(vid)) {
+            Log.w(TAG, "mpv surface verify reattach ready=" + surfaceReady
+                    + " swapped=" + (attachedSurface != surface) + " vid=" + vid);
+            attachToSurface(desiredHolder, "pollVerify");
+        }
     }
 
     private void detachFromSurface(String reason) {
-        if (mpv == null || !surfaceReady) {
-            // Even when mpv never got the surface (attach raced the
-            // teardown), a TextureView Surface we created is ours to
-            // release; skipping it here was the wallpaper leak.
+        attachedSurface = null;
+        if (mpv == null) {
             releaseOwnedSurface();
             return;
         }
+        // Idempotent and order-proof: even when surfaceReady is
+        // already false (attach deferred / double detach / clear
+        // after destroy), still save a live vid and force vid=no so
+        // the VO never keeps rendering into a dead surface. A vid
+        // already at "no" never overwrites the saved track.
         String vid = mpv.getPropertyString("vid");
-        if (vid != null && !"no".equals(vid)) savedVid = vid;
-        // Background audio: drop the video track before the surface
-        // goes or the video chain stalls audio sync.
+        if (vid != null && !"no".equals(vid) && !"auto".equals(vid)) savedVid = vid;
+        else if (vid != null && "auto".equals(vid) && savedVid == null) savedVid = vid;
+        boolean wasReady = surfaceReady;
+        surfaceReady = false;
+        firstFrame = false;
         mpv.setPropertyString("vid", "no");
         mpv.setOptionString("force-window", "no");
         mpv.detachSurface();
-        surfaceReady = false;
-        firstFrame = false;
         releaseOwnedSurface();
-        Log.i(TAG, "mpv surface detach vid=no audioOnly reason=" + reason);
+        Log.i(TAG, "mpv surface detach vid=no audioOnly reason=" + reason
+                + " wasReady=" + wasReady + " savedVid=" + savedVid);
     }
 
     private void releaseOwnedSurface() {
@@ -333,6 +410,9 @@ public class MpvPlayerEngine implements PlayerEngine, MPVLib.EventObserver {
         released = true;
         if (surfaceHolder != null) surfaceHolder.removeCallback(surfaceCallback);
         surfaceHolder = null;
+        desiredHolder = null;
+        outputWanted = false;
+        attachedSurface = null;
         surfaceReady = false;
         handler.removeCallbacksAndMessages(null);
         pendingExternalSubs.clear();
@@ -799,6 +879,7 @@ public class MpvPlayerEngine implements PlayerEngine, MPVLib.EventObserver {
         @Override
         public void run() {
             if (released) return;
+            verifySurfaceOutput();
             if (mpv != null && fileLoaded) {
                 Double pos = mpv.getPropertyDouble("time-pos");
                 if (pos != null) positionMs = Math.max(0, (long) (pos * 1000));
@@ -908,6 +989,7 @@ public class MpvPlayerEngine implements PlayerEngine, MPVLib.EventObserver {
 
     private void applyTrackSelection(TrackSelectionParameters params) {
         trackParams = params;
+        userDisabledVideo = params.disabledTrackTypes.contains(C.TRACK_TYPE_VIDEO);
         if (mpv == null) return;
         for (int type : new int[]{C.TRACK_TYPE_VIDEO, C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_TEXT}) {
             String property = MpvFormat.selectionProperty(type);
@@ -1157,6 +1239,8 @@ public class MpvPlayerEngine implements PlayerEngine, MPVLib.EventObserver {
         protected ListenableFuture<?> handleSetVideoOutput(@Nullable Object output) {
             SurfaceHolder holder = holderOf(output);
             if (holder != null) {
+                desiredHolder = holder;
+                outputWanted = true;
                 // Register the lifecycle callback even when the surface
                 // is not valid yet (resume races surface recreation):
                 // surfaceCreated then performs the attach.
@@ -1179,14 +1263,21 @@ public class MpvPlayerEngine implements PlayerEngine, MPVLib.EventObserver {
                     surface = surfaceOf(output);
                 }
                 if (mpv != null && surface != null && surface.isValid()) {
+                    desiredHolder = null;
+                    outputWanted = true;
                     Surface previousOwned = ownedSurface;
                     ownedSurface = output instanceof TextureView ? surface : null;
                     mpv.attachSurface(surface);
+                    attachedSurface = surface;
                     // mpv has moved to the new surface; the previous
                     // owned one can go now (releasing it while mpv was
                     // still rendering into it would black the picture).
                     if (previousOwned != null && previousOwned != surface) previousOwned.release();
-                    mpv.setPropertyString("vid", savedVid != null ? savedVid : "auto");
+                    if (fileLoaded && !userDisabledVideo && !surfaceReady) {
+                        mpv.setPropertyString("vid", "no");
+                    }
+                    mpv.setPropertyString("vid", userDisabledVideo ? "no"
+                            : (savedVid != null ? savedVid : "auto"));
                     mpv.setOptionString("force-window", "yes");
                     surfaceReady = true;
                     firstFrame = false;
@@ -1210,6 +1301,15 @@ public class MpvPlayerEngine implements PlayerEngine, MPVLib.EventObserver {
 
         @Override
         protected ListenableFuture<?> handleClearVideoOutput(@Nullable Object output) {
+            SurfaceHolder holder = holderOf(output);
+            if (holder != null && desiredHolder != null && holder != desiredHolder) {
+                // Late clear for an old view (PiP swap) must not kill
+                // the surface the UI already moved to.
+                Log.i(TAG, "mpv clearVideoOutput ignored stale holder");
+                return Futures.immediateVoidFuture();
+            }
+            outputWanted = false;
+            attachRetry = 0;
             detachFromSurface("clearVideoOutput");
             return Futures.immediateVoidFuture();
         }

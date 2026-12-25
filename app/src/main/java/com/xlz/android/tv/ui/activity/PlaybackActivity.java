@@ -3,6 +3,7 @@ package com.xlz.android.tv.ui.activity;
 import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.content.ServiceConnection;
 import android.os.Bundle;
 import android.os.IBinder;
@@ -408,7 +409,18 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
     }
 
     private void syncPlayerView(Player player) {
-        getPlayerView().setPlayer(player);
+        // PlayerView.setPlayer() early-returns when handed the same
+        // player, so a plain re-set on resume / PiP exit never
+        // reaches the engine's setVideoOutput. If the surface was
+        // destroyed+recreated while stopped or in PiP (real-device
+        // Home / screen-off timing), nothing re-attached mpv and the
+        // picture stayed black with audio. Force a clear/set cycle
+        // so every sync really re-attaches the video output; the
+        // engine's attach is idempotent and retries deferred
+        // surfaces, and its poll watchdog heals any missed order.
+        PlayerView view = getPlayerView();
+        if (view.getPlayer() == player && player != null) view.setPlayer(null);
+        view.setPlayer(player);
     }
 
     private void configurePlayerView() {
@@ -564,6 +576,29 @@ public abstract class PlaybackActivity extends BaseActivity implements MediaCont
         setRedirect(false);
         dispatchPendingObservers();
         resumePlayback();
+        // The surface may only become valid after onResume (window
+        // relayout on wake / PiP expand); one delayed forced re-sync
+        // covers that order without waiting for a callback that may
+        // already have fired.
+        getPlayerView().postDelayed(() -> {
+            if (getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.RESUMED)
+                    && mService != null && isOwner()) attachPlayerView();
+        }, 350);
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode,
+                                               @NonNull Configuration newConfig) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        // PiP enter/exit resizes (and on some OEMs recreates) the
+        // surface while onStop/onResume may not run at all; force
+        // the video output to re-attach in both directions.
+        getPlayerView().post(() -> {
+            if (mService != null && isOwner()) attachPlayerView();
+        });
+        getPlayerView().postDelayed(() -> {
+            if (mService != null && isOwner()) attachPlayerView();
+        }, 350);
     }
 
     @Override
