@@ -142,6 +142,20 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         // Fixed size + wrap_content height crashes Flexbox measure when
         // the bar grows from one row to many (v5.6.16 smoke crash).
         mBinding.type.setHasFixedSize(!expanded);
+        // Existing children keep the old manager's LayoutParams;
+        // Flexbox casts them to FlexItem and crashes (v5.6.17 smoke).
+        // Convert each child's params, preserving size and margins.
+        for (int i = 0; i < mBinding.type.getChildCount(); i++) {
+            View child = mBinding.type.getChildAt(i);
+            ViewGroup.MarginLayoutParams old = (ViewGroup.MarginLayoutParams) child.getLayoutParams();
+            ViewGroup.MarginLayoutParams params = expanded
+                    ? new FlexboxLayoutManager.LayoutParams(old.width, old.height)
+                    : new androidx.recyclerview.widget.RecyclerView.LayoutParams(old.width, old.height);
+            params.setMargins(old.leftMargin, old.topMargin, old.rightMargin, old.bottomMargin);
+            params.setMarginStart(old.getMarginStart());
+            params.setMarginEnd(old.getMarginEnd());
+            child.setLayoutParams(params);
+        }
         if (expanded) {
             FlexboxLayoutManager manager = new FlexboxLayoutManager(getContext(), FlexDirection.ROW, FlexWrap.WRAP);
             mBinding.type.setLayoutManager(manager);
