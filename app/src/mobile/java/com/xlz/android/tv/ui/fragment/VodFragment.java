@@ -13,7 +13,12 @@ import androidx.fragment.app.FragmentManager;
 import androidx.fragment.app.FragmentStatePagerAdapter;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.viewbinding.ViewBinding;
+import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.viewpager.widget.ViewPager;
+
+import com.google.android.flexbox.FlexDirection;
+import com.google.android.flexbox.FlexWrap;
+import com.google.android.flexbox.FlexboxLayoutManager;
 
 import com.xlz.android.tv.R;
 import com.xlz.android.tv.api.config.VodConfig;
@@ -60,6 +65,7 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     private SiteViewModel mViewModel;
     private TypeAdapter mAdapter;
     private Result mResult;
+    private boolean mTypeExpanded;
 
     public static VodFragment newInstance() {
         return new VodFragment();
@@ -100,6 +106,7 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         mBinding.link.setOnClickListener(this::onLink);
         mBinding.title.setOnClickListener(this::onSite);
         mBinding.filter.setOnClickListener(this::onFilter);
+        mBinding.typeExpand.setOnClickListener(view -> setTypeExpanded(!mTypeExpanded));
         mBinding.filter.setOnLongClickListener(this::onLink);
         mBinding.toolbar.setOnMenuItemClickListener(this::onMenuItemClick);
         mBinding.appBar.addOnOffsetChangedListener((appBarLayout, verticalOffset) -> {
@@ -130,7 +137,22 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         mViewModel.getResult().observe(getViewLifecycleOwner(), this::setAdapter);
     }
 
+    private void setTypeExpanded(boolean expanded) {
+        mTypeExpanded = expanded;
+        if (expanded) {
+            FlexboxLayoutManager manager = new FlexboxLayoutManager(getContext(), FlexDirection.ROW, FlexWrap.WRAP);
+            mBinding.type.setLayoutManager(manager);
+        } else {
+            mBinding.type.setLayoutManager(new LinearLayoutManager(getContext(), LinearLayoutManager.HORIZONTAL, false));
+            mBinding.type.scrollToPosition(mBinding.pager.getCurrentItem());
+        }
+        mBinding.typeExpand.setImageResource(expanded ? R.drawable.ic_expand_less : R.drawable.ic_expand_more);
+        mBinding.typeExpand.setContentDescription(expanded ? "收起分类" : "展开全部分类");
+        mBinding.type.requestLayout();
+    }
+
     private void setAdapter(Result result) {
+        if (mTypeExpanded) setTypeExpanded(false);
         mAdapter.addAll(mResult = result);
         mBinding.pager.getAdapter().notifyDataSetChanged();
         setFabVisible(0);
@@ -288,6 +310,7 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
 
     @Override
     public void onItemClick(int position, Class item) {
+        if (mTypeExpanded) setTypeExpanded(false);
         mBinding.pager.setCurrentItem(position);
         mAdapter.setSelected(position);
     }

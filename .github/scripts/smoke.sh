@@ -356,7 +356,21 @@ for target in "file:///sdcard/Download/tv-samples/scale_fit.mkv" "https://test-s
   sleep 16
   TAG=$(echo $target | md5sum | cut -c1-6)
   adb exec-out screencap -p > "smoke-shots/screenon_before_$TAG.png" || true
-  adb shell input keyevent 223; sleep 6
+  # KEYCODE_SLEEP occasionally does not sleep the emulator (seen
+  # 2026-12-25: greenPct=33 picture fine but attach=1 detach=0, i.e.
+  # the screen never went off). Verify wakefulness and retry with
+  # KEYCODE_POWER until truly asleep; proof standard unchanged.
+  for attempt in 1 2 3; do
+    adb shell input keyevent 223; sleep 4
+    WAKE=$(adb shell dumpsys power 2>/dev/null | grep -m1 mWakefulness || true)
+    echo "SCREENOFF attempt=$attempt $WAKE"
+    echo "$WAKE" | grep -q Asleep && break
+    adb shell input keyevent KEYCODE_POWER; sleep 4
+    WAKE=$(adb shell dumpsys power 2>/dev/null | grep -m1 mWakefulness || true)
+    echo "SCREENOFF power attempt=$attempt $WAKE"
+    echo "$WAKE" | grep -q Asleep && break
+  done
+  sleep 2
   adb shell input keyevent 224; sleep 3
   adb shell input swipe 540 1800 540 600 300; sleep 2
   adb shell wm dismiss-keyguard > /dev/null 2>&1 || true
@@ -522,6 +536,42 @@ adb logcat -d > smoke-log.txt || true
 CRASH=$(grep -cE "StackOverflowError|FATAL EXCEPTION|Missing implementation to handle" smoke-log.txt || true)
 echo "HOME crashMarkers=$CRASH"
 [ "$CRASH" -eq 0 ] || FAIL=$((FAIL+1))
+
+# Category expand/collapse (v5.6.16): rightmost button expands all
+# categories wrapped, tap again collapses. Proof via content-desc in
+# UI dump + screenshots; home categories come from built-in config.
+echo "=== category expand"
+adb shell am force-stop com.xlz.android.tv
+adb shell am start -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
+sleep 20
+adb exec-out screencap -p > "smoke-shots/category_collapsed.png" || true
+adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; adb pull /sdcard/ui.xml /tmp/ui.xml > /dev/null 2>&1 || true
+EXPAND_XY=$(python3 - <<'PYEOF'
+import re
+try:
+    t = open('/tmp/ui.xml', encoding='utf-8', errors='replace').read()
+    m = re.search(r'content-desc="展开全部分类"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', t)
+    print((int(m.group(1))+int(m.group(3)))//2, (int(m.group(2))+int(m.group(4)))//2) if m else print('')
+except Exception:
+    print('')
+PYEOF
+)
+echo "CATEGORY expandXY=[$EXPAND_XY]"
+if [ -n "$EXPAND_XY" ]; then
+  adb shell input tap $EXPAND_XY; sleep 3
+  adb exec-out screencap -p > "smoke-shots/category_expanded.png" || true
+  adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; adb pull /sdcard/ui.xml /tmp/ui.xml > /dev/null 2>&1 || true
+  if grep -q 'content-desc="收起分类"' /tmp/ui.xml; then
+    adb shell input tap $EXPAND_XY; sleep 3
+    adb exec-out screencap -p > "smoke-shots/category_recollapsed.png" || true
+    adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; adb pull /sdcard/ui.xml /tmp/ui.xml > /dev/null 2>&1 || true
+    if grep -q 'content-desc="展开全部分类"' /tmp/ui.xml; then echo "PASS category_expand"; PASS=$((PASS+1)); else echo "FAIL category_expand recollapse"; FAIL=$((FAIL+1)); fi
+  else
+    echo "FAIL category_expand expand"; FAIL=$((FAIL+1))
+  fi
+else
+  echo "FAIL category_expand button not found"; FAIL=$((FAIL+1))
+fi
 
 echo "SMOKE_TOTAL pass=$PASS fail=$FAIL"
 [ "$FAIL" -eq 0 ]
