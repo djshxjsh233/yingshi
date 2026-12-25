@@ -13,7 +13,6 @@ import androidx.fragment.app.FragmentManager;
 import androidx.fragment.app.FragmentStatePagerAdapter;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.viewbinding.ViewBinding;
-import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.viewpager.widget.ViewPager;
 
 import com.google.android.flexbox.FlexDirection;
@@ -64,6 +63,7 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     private FragmentVodBinding mBinding;
     private SiteViewModel mViewModel;
     private TypeAdapter mAdapter;
+    private TypeAdapter mPanelAdapter;
     private Result mResult;
     private boolean mTypeExpanded;
 
@@ -120,6 +120,7 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
             public void onPageSelected(int position) {
                 mBinding.type.smoothScrollToPosition(position);
                 mAdapter.setSelected(position);
+                if (mPanelAdapter.getItemCount() > position) mPanelAdapter.setSelected(position);
                 setFabVisible(position);
             }
         });
@@ -129,6 +130,10 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         mBinding.type.setHasFixedSize(true);
         mBinding.type.setItemAnimator(null);
         mBinding.type.setAdapter(mAdapter = new TypeAdapter(this));
+        mBinding.typePanel.setHasFixedSize(false);
+        mBinding.typePanel.setItemAnimator(null);
+        mBinding.typePanel.setLayoutManager(new FlexboxLayoutManager(getContext(), FlexDirection.ROW, FlexWrap.WRAP));
+        mBinding.typePanel.setAdapter(mPanelAdapter = new TypeAdapter(this));
         mBinding.pager.setAdapter(new PageAdapter(getChildFragmentManager()));
     }
 
@@ -138,39 +143,20 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
     }
 
     private void setTypeExpanded(boolean expanded) {
+        // Panel below the bar instead of switching the bar's layout
+        // manager: switching crashes (FlexItem cast, then ViewHolder
+        // NPE on recycle, v5.6.16-v5.6.18 smoke). Toggle visibility.
         mTypeExpanded = expanded;
-        // Fixed size + wrap_content height crashes Flexbox measure when
-        // the bar grows from one row to many (v5.6.16 smoke crash).
-        mBinding.type.setHasFixedSize(!expanded);
-        // Existing children keep the old manager's LayoutParams;
-        // Flexbox casts them to FlexItem and crashes (v5.6.17 smoke).
-        // Convert each child's params, preserving size and margins.
-        for (int i = 0; i < mBinding.type.getChildCount(); i++) {
-            View child = mBinding.type.getChildAt(i);
-            ViewGroup.MarginLayoutParams old = (ViewGroup.MarginLayoutParams) child.getLayoutParams();
-            ViewGroup.MarginLayoutParams params = expanded
-                    ? new FlexboxLayoutManager.LayoutParams(old.width, old.height)
-                    : new androidx.recyclerview.widget.RecyclerView.LayoutParams(old.width, old.height);
-            params.setMargins(old.leftMargin, old.topMargin, old.rightMargin, old.bottomMargin);
-            params.setMarginStart(old.getMarginStart());
-            params.setMarginEnd(old.getMarginEnd());
-            child.setLayoutParams(params);
-        }
-        if (expanded) {
-            FlexboxLayoutManager manager = new FlexboxLayoutManager(getContext(), FlexDirection.ROW, FlexWrap.WRAP);
-            mBinding.type.setLayoutManager(manager);
-        } else {
-            mBinding.type.setLayoutManager(new LinearLayoutManager(getContext(), LinearLayoutManager.HORIZONTAL, false));
-            mBinding.type.scrollToPosition(mBinding.pager.getCurrentItem());
-        }
+        mBinding.typePanel.setVisibility(expanded ? View.VISIBLE : View.GONE);
         mBinding.typeExpand.setImageResource(expanded ? R.drawable.ic_expand_less : R.drawable.ic_expand_more);
         mBinding.typeExpand.setContentDescription(expanded ? "收起分类" : "展开全部分类");
-        mBinding.type.requestLayout();
     }
 
     private void setAdapter(Result result) {
         if (mTypeExpanded) setTypeExpanded(false);
+        mPanelAdapter.clear();
         mAdapter.addAll(mResult = result);
+        mPanelAdapter.addAll(result);
         mBinding.pager.getAdapter().notifyDataSetChanged();
         setFabVisible(0);
         hideProgress();
@@ -252,6 +238,8 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         showProgress();
         setFabVisible(0);
         mAdapter.clear();
+        mPanelAdapter.clear();
+        if (mTypeExpanded) setTypeExpanded(false);
         mViewModel.homeContent();
         mBinding.pager.setAdapter(new PageAdapter(getChildFragmentManager()));
     }
