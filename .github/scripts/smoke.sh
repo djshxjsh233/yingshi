@@ -153,16 +153,15 @@ PYEOF
 for spec in "0 scale_fit" "3 scale_fill" "4 scale_zoom"; do
   set -- $spec; MODE=$1; NAME=$2
   set_scale_pref "$MODE"
-  adb logcat -c
-  adb shell am start -a android.intent.action.VIEW -d "file:///sdcard/Download/tv-samples/${NAME}.mkv" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
-  sleep 14
-  if ! adb logcat -d | grep -q "mpv firstFrame"; then
-    echo "retry scale start $NAME (no firstFrame, intent may have landed home)"
-    adb shell am force-stop com.xlz.android.tv
+  sleep 5
+  for attempt in 1 2 3; do
     adb logcat -c
     adb shell am start -a android.intent.action.VIEW -d "file:///sdcard/Download/tv-samples/${NAME}.mkv" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
     sleep 14
-  fi
+    if adb logcat -d | grep -q "mpv firstFrame"; then break; fi
+    echo "retry scale start $NAME attempt=$attempt (no firstFrame, intent may have landed home)"
+    adb shell am force-stop com.xlz.android.tv; sleep 5
+  done
   # Inline portrait container follows the video aspect, so Fit/Fill/Zoom
   # only differ in landscape fullscreen (fixed 2400x1080 surface). Rotate
   # the emulator device; auto-rotate enters fullscreen on landscape.
@@ -250,6 +249,13 @@ adb shell am force-stop com.xlz.android.tv
 adb logcat -c
 adb shell am start -a android.intent.action.VIEW -d "file:///sdcard/Download/tv-samples/chapters.mkv" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
 sleep 14
+if ! adb logcat -d | grep -q "mpv firstFrame"; then
+  echo "retry chapter start (no firstFrame, intent may have landed home)"
+  adb shell am force-stop com.xlz.android.tv; sleep 5
+  adb logcat -c
+  adb shell am start -a android.intent.action.VIEW -d "file:///sdcard/Download/tv-samples/chapters.mkv" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
+  sleep 14
+fi
 tap_text() {
   adb shell uiautomator dump /sdcard/window_dump.xml > /dev/null 2>&1
   adb pull /sdcard/window_dump.xml /tmp/window_dump.xml > /dev/null 2>&1
@@ -423,11 +429,13 @@ adb shell input keyevent KEYCODE_HOME; sleep 6
 adb exec-out screencap -p > "smoke-shots/home_pip.png" || true
 adb shell input tap 740 1900; sleep 2
 adb exec-out screencap -p > "smoke-shots/home_pip_tapped.png" || true
-adb shell input tap 500 1760; sleep 3
+# expand affordance is the centre of the PiP window (gear is top-left)
+adb shell input tap 740 1900; sleep 3
 TOP=$(adb shell dumpsys activity activities 2>/dev/null | grep -m1 topResumedActivity || true)
 echo "HOME_RETURN top=[$TOP]"
 if ! echo "$TOP" | grep -q VideoActivity; then
-  adb shell am start --activity-reorder-to-front -n com.xlz.android.tv/.ui.activity.VideoActivity > /dev/null 2>&1 || true
+  adb shell input keyevent KEYCODE_APP_SWITCH; sleep 3
+  adb shell input tap 540 1200; sleep 3
   sleep 3
   TOP=$(adb shell dumpsys activity activities 2>/dev/null | grep -m1 topResumedActivity || true)
   echo "HOME_RETURN topAfterReorder=[$TOP]"
@@ -450,8 +458,8 @@ adb shell input keyevent 127; sleep 3
 adb shell input keyevent KEYCODE_HOME; sleep 5
 adb exec-out screencap -p > "smoke-shots/paused_home.png" || true
 PIP=$(adb shell dumpsys activity activities 2>/dev/null | grep -ci "pictureInPicture" || true)
-adb shell am start --activity-reorder-to-front -n com.xlz.android.tv/.ui.activity.VideoActivity > /dev/null 2>&1 || true
-sleep 5
+adb shell input keyevent KEYCODE_APP_SWITCH; sleep 3
+adb shell input tap 540 1200; sleep 5
 TOP=$(adb shell dumpsys activity activities 2>/dev/null | grep -m1 topResumedActivity || true)
 echo "PAUSED_HOME top=[$TOP]"
 adb shell input keyevent 126; sleep 4
