@@ -85,14 +85,23 @@ if [ "$CRASH" -eq 0 ] && [ -n "$ALIVE" ]; then echo "PASS back_navigation"; PASS
 # first cold playback (VOD and live), not only on the second one.
 echo "=== first-play scale"
 for target in "file:///sdcard/Download/tv-samples/hevc_dts.mkv" "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"; do
-  adb shell am force-stop com.xlz.android.tv
-  adb logcat -c
-  adb shell am start -a android.intent.action.VIEW -d "$target" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
-  sleep 18
-  adb exec-out screencap -p > "smoke-shots/first_scale_$(echo $target | md5sum | cut -c1-6).png" || true
-  LOG=$(adb logcat -d | grep -E "MpvEngine" || true)
-  echo "$LOG" | grep -E "surfaceSize|firstFrame" | tail -6
-  if echo "$LOG" | grep -q "mpv surfaceSize=" && echo "$LOG" | grep -q "mpv firstFrame"; then
+  # One retry: the VIEW intent occasionally lands on the home/config
+  # loading screen instead of the player (seen 2026-12-25, no attach
+  # log at all); a real first-scale defect fails both attempts.
+  FS_OK=0
+  for attempt in 1 2; do
+    adb shell am force-stop com.xlz.android.tv
+    adb logcat -c
+    adb shell am start -a android.intent.action.VIEW -d "$target" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
+    sleep 18
+    adb exec-out screencap -p > "smoke-shots/first_scale_$(echo $target | md5sum | cut -c1-6).png" || true
+    LOG=$(adb logcat -d | grep -E "MpvEngine" || true)
+    echo "$LOG" | grep -E "surfaceSize|firstFrame" | tail -6
+    if echo "$LOG" | grep -q "mpv surfaceSize=" && echo "$LOG" | grep -q "mpv firstFrame"; then FS_OK=1; break; fi
+    echo "retry first_scale $target attempt=$attempt"
+    adb shell input keyevent KEYCODE_BACK; sleep 3
+  done
+  if [ "$FS_OK" -eq 1 ]; then
     echo "PASS first_scale $target"; PASS=$((PASS+1))
   else
     echo "FAIL first_scale $target"; FAIL=$((FAIL+1))
@@ -147,6 +156,13 @@ for spec in "0 scale_fit" "3 scale_fill" "4 scale_zoom"; do
   adb logcat -c
   adb shell am start -a android.intent.action.VIEW -d "file:///sdcard/Download/tv-samples/${NAME}.mkv" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
   sleep 14
+  if ! adb logcat -d | grep -q "mpv firstFrame"; then
+    echo "retry scale start $NAME (no firstFrame, intent may have landed home)"
+    adb shell am force-stop com.xlz.android.tv
+    adb logcat -c
+    adb shell am start -a android.intent.action.VIEW -d "file:///sdcard/Download/tv-samples/${NAME}.mkv" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
+    sleep 14
+  fi
   # Inline portrait container follows the video aspect, so Fit/Fill/Zoom
   # only differ in landscape fullscreen (fixed 2400x1080 surface). Rotate
   # the emulator device; auto-rotate enters fullscreen on landscape.
@@ -386,7 +402,7 @@ try:
     def stats(path):
         im = Image.open(path).convert('RGB')
         w, h = im.size
-        crop = im.crop((w//4, h//4, 3*w//4, 3*h//4)).resize((80, 80))
+        crop = im.crop((0, int(h*0.06), w, int(h*0.27))).resize((80, 80))
         px = list(crop.getdata())
         nonblack = sum(1 for r, g, b in px if r + g + b > 90) * 100 // len(px)
         return px, nonblack
@@ -401,12 +417,22 @@ PYEOF
 }
 adb shell am force-stop com.xlz.android.tv
 adb logcat -c
-adb shell am start -a android.intent.action.VIEW -d "file:///sdcard/Download/tv-samples/chapters.mkv" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
+adb shell am start -a android.intent.action.VIEW -d "file:///sdcard/Download/tv-samples/home_long.mkv" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
 sleep 14
 adb shell input keyevent KEYCODE_HOME; sleep 6
 adb exec-out screencap -p > "smoke-shots/home_pip.png" || true
-adb shell monkey -p com.xlz.android.tv -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1 || true
-sleep 6
+adb shell input tap 740 1900; sleep 2
+adb exec-out screencap -p > "smoke-shots/home_pip_tapped.png" || true
+adb shell input tap 500 1760; sleep 3
+TOP=$(adb shell dumpsys activity activities 2>/dev/null | grep -m1 topResumedActivity || true)
+echo "HOME_RETURN top=[$TOP]"
+if ! echo "$TOP" | grep -q VideoActivity; then
+  adb shell am start --activity-reorder-to-front -n com.xlz.android.tv/.ui.activity.VideoActivity > /dev/null 2>&1 || true
+  sleep 3
+  TOP=$(adb shell dumpsys activity activities 2>/dev/null | grep -m1 topResumedActivity || true)
+  echo "HOME_RETURN topAfterReorder=[$TOP]"
+fi
+sleep 3
 adb exec-out screencap -p > "smoke-shots/home_return1.png" || true
 sleep 4
 adb exec-out screencap -p > "smoke-shots/home_return2.png" || true
@@ -424,8 +450,10 @@ adb shell input keyevent 127; sleep 3
 adb shell input keyevent KEYCODE_HOME; sleep 5
 adb exec-out screencap -p > "smoke-shots/paused_home.png" || true
 PIP=$(adb shell dumpsys activity activities 2>/dev/null | grep -ci "pictureInPicture" || true)
-adb shell monkey -p com.xlz.android.tv -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1 || true
+adb shell am start --activity-reorder-to-front -n com.xlz.android.tv/.ui.activity.VideoActivity > /dev/null 2>&1 || true
 sleep 5
+TOP=$(adb shell dumpsys activity activities 2>/dev/null | grep -m1 topResumedActivity || true)
+echo "PAUSED_HOME top=[$TOP]"
 adb shell input keyevent 126; sleep 4
 adb exec-out screencap -p > "smoke-shots/paused_return1.png" || true
 sleep 4

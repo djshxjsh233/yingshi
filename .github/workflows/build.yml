@@ -114,6 +114,7 @@ jobs:
           ff -f lavfi -i testsrc2=size=640x360:rate=25:duration=12 -f lavfi -i sine=sample_rate=48000:frequency=990:duration=12 -c:v mpeg2video -c:a ac3 -shortest samples/mpeg2_ac3.ts
           ff -f lavfi -i testsrc2=size=640x360:rate=25:duration=12 -f lavfi -i sine=sample_rate=48000:frequency=1110:duration=12 -c:v wmv2 -c:a wmav2 -shortest samples/wmv.wmv || echo "wmv sample skipped"
           ff -f lavfi -i color=c=0x00C800:size=640x480:rate=25:duration=30 -f lavfi -i sine=sample_rate=48000:frequency=440:duration=30 -vf "drawbox=x=0:y=0:w=640:h=480:color=white:thickness=24" -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest samples/scale_fit.mkv
+          ff -f lavfi -i testsrc2=size=640x360:rate=25:duration=240 -f lavfi -i sine=sample_rate=48000:frequency=440:duration=240 -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest samples/home_long.mkv
           cp samples/scale_fit.mkv samples/scale_fill.mkv
           cp samples/scale_fit.mkv samples/scale_zoom.mkv
           printf ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=19999\ntitle=ChapterOne\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=20000\nEND=39999\ntitle=ChapterTwo\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=40000\nEND=60000\ntitle=ChapterThree\n' > samples/chapters.txt
