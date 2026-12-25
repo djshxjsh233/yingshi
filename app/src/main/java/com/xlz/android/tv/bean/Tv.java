@@ -82,6 +82,13 @@ public class Tv {
                     String text = parser.nextText();
                     dn.text = text == null ? "" : text.trim();
                     channel.displayName.add(dn);
+                    // nextText() leaves the parser on this element's END_TAG
+                    // (some impls on the following START_TAG). Reprocess the
+                    // current event instead of next()-ing past it, otherwise
+                    // a second consecutive <display-name> is skipped and its
+                    // alias never reaches EPG matching.
+                    event = parser.getEventType();
+                    continue;
                 } else if ("icon".equals(name) && channel != null) {
                     if (channel.icon == null) channel.icon = new Icon();
                     String src = parser.getAttributeValue(null, "src");
@@ -91,6 +98,8 @@ public class Tv {
                     String text = parser.nextText();
                     t.text = text == null ? "" : text.trim();
                     programme.title.add(t);
+                    event = parser.getEventType();
+                    continue;
                 }
             } else if (event == XmlPullParser.END_TAG) {
                 String name = parser.getName();

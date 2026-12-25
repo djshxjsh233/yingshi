@@ -143,15 +143,42 @@ public class EpgParser {
         bindResultsToLive(live, result);
     }
 
+    // Normalize a channel name/id for cross-group EPG matching: the same
+    // channel in two source groups often differs only in separators or a
+    // quality suffix (CCTV-1 / CCTV1高清 / CCTV-1 综合).
+    static String normalize(String name) {
+        if (name == null) return "";
+        String s = name.trim().toLowerCase(java.util.Locale.ROOT)
+                .replaceAll("[\\s\\-_·.．/\\\\|()（）\\[\\]【】]", "");
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (String suffix : new String[]{"高清", "超清", "标清", "4k", "8k", "hd", "综合", "频道"}) {
+                if (s.length() > suffix.length() && s.endsWith(suffix)) {
+                    s = s.substring(0, s.length() - suffix.length());
+                    changed = true;
+                }
+            }
+        }
+        return s;
+    }
+
+    private static List<String> aliasesOf(Channel channel) {
+        List<String> aliases = new ArrayList<>();
+        for (String raw : new String[]{channel.getTvgId(), channel.getTvgName(), channel.getName()}) {
+            if (raw == null || raw.isEmpty()) continue;
+            if (!aliases.contains(raw)) aliases.add(raw);
+            String normalized = normalize(raw);
+            if (!normalized.isEmpty() && !aliases.contains(normalized)) aliases.add(normalized);
+        }
+        return aliases;
+    }
+
     private static Map<String, Channel> prepareLiveChannels(Live live) {
         Map<String, Channel> map = new HashMap<>();
         live.getGroups().stream()
                 .flatMap(group -> group.getChannel().stream())
-                .forEach(channel -> {
-                    if (!channel.getTvgId().isEmpty()) map.putIfAbsent(channel.getTvgId(), channel);
-                    if (!channel.getTvgName().isEmpty()) map.putIfAbsent(channel.getTvgName(), channel);
-                    if (!channel.getName().isEmpty()) map.putIfAbsent(channel.getName(), channel);
-                });
+                .forEach(channel -> aliasesOf(channel).forEach(alias -> map.putIfAbsent(alias, channel)));
         return map;
     }
 
@@ -209,30 +236,80 @@ public class EpgParser {
     private static Channel findTargetChannel(String xmlChannelId, Map<String, Channel> liveChannelMap, Map<String, List<Tv.Channel>> xmlChannelIdMap) {
         Channel targetChannel = liveChannelMap.get(xmlChannelId);
         if (targetChannel != null) return targetChannel;
+        targetChannel = liveChannelMap.get(normalize(xmlChannelId));
+        if (targetChannel != null) return targetChannel;
         List<Tv.Channel> channels = xmlChannelIdMap.get(xmlChannelId);
         if (channels == null) return null;
-        return channels.stream().flatMap(xmlChannel -> xmlChannel.getDisplayName().stream()).map(Tv.DisplayName::getText).filter(name -> !name.isEmpty()).filter(liveChannelMap::containsKey).findFirst().map(liveChannelMap::get).orElse(null);
+        // Every display-name alias counts, exact first, then normalized.
+        for (Tv.Channel xmlChannel : channels) {
+            for (Tv.DisplayName displayName : xmlChannel.getDisplayName()) {
+                String name = displayName.getText();
+                if (name.isEmpty()) continue;
+                targetChannel = liveChannelMap.get(name);
+                if (targetChannel != null) return targetChannel;
+            }
+        }
+        for (Tv.Channel xmlChannel : channels) {
+            for (Tv.DisplayName displayName : xmlChannel.getDisplayName()) {
+                String name = normalize(displayName.getText());
+                if (name.isEmpty()) continue;
+                targetChannel = liveChannelMap.get(name);
+                if (targetChannel != null) return targetChannel;
+            }
+        }
+        return null;
     }
 
     private static void bindResultsToLive(Live live, ProgrammeResult result) {
-        int[] counts = {0, 0};
-        live.getGroups().stream()
+        List<Channel> all = live.getGroups().stream()
                 .flatMap(group -> group.getChannel().stream())
-                .forEach(channel -> {
-                    String tvgId = channel.getTvgId();
-                    Map<String, Epg> dateMap = result.epgMap.get(tvgId);
+                .collect(Collectors.toList());
+        // Index matched EPG/logo by every alias of the channel that matched,
+        // so the same channel in another source group (different tvg-id,
+        // no EPG of its own) reuses it instead of showing nothing.
+        Map<String, Map<String, Epg>> epgByAlias = new HashMap<>();
+        Map<String, String> srcByAlias = new HashMap<>();
+        for (Channel channel : all) {
+            Map<String, Epg> dateMap = result.epgMap.get(channel.getTvgId());
+            String src = result.srcMap.get(channel.getTvgId());
+            if (dateMap == null && src == null) continue;
+            for (String alias : aliasesOf(channel)) {
+                if (dateMap != null) epgByAlias.putIfAbsent(alias, dateMap);
+                if (src != null) srcByAlias.putIfAbsent(alias, src);
+            }
+        }
+        int[] counts = {0, 0, 0};
+        for (Channel channel : all) {
+            Map<String, Epg> dateMap = result.epgMap.get(channel.getTvgId());
+            boolean crossGroup = false;
+            if (dateMap == null) {
+                for (String alias : aliasesOf(channel)) {
+                    dateMap = epgByAlias.get(alias);
                     if (dateMap != null) {
-                        channel.setDataList(new ArrayList<>(dateMap.values()));
-                        counts[0]++;
-                    } else {
-                        counts[1]++;
+                        crossGroup = true;
+                        break;
                     }
-                    if (channel.getLogo().isEmpty()) {
-                        String src = result.srcMap.get(tvgId);
-                        if (src != null) channel.setLogo(src);
+                }
+            }
+            if (dateMap != null) {
+                channel.setDataList(new ArrayList<>(dateMap.values()));
+                counts[0]++;
+                if (crossGroup) counts[2]++;
+            } else {
+                counts[1]++;
+            }
+            if (channel.getLogo().isEmpty()) {
+                String src = result.srcMap.get(channel.getTvgId());
+                if (src == null) {
+                    for (String alias : aliasesOf(channel)) {
+                        src = srcByAlias.get(alias);
+                        if (src != null) break;
                     }
-                });
-        Log.i(TAG, "bindResultsToLive with-epg=" + counts[0] + " without-epg=" + counts[1]);
+                }
+                if (src != null) channel.setLogo(src);
+            }
+        }
+        Log.i(TAG, "bindResultsToLive with-epg=" + counts[0] + " without-epg=" + counts[1] + " cross-group=" + counts[2]);
     }
 
     private static EpgData getEpgData(Tv.Programme programme, ZoneId zoneId) {

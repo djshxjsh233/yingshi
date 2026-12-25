@@ -85,7 +85,8 @@ jobs:
           files: dist/mobile-arm64_v8a.apk
           body: |
             ## 本版改动
-            - EPG 改为每次启动 App 更新一次缓存（原为缓存超过 6 小时才更新）：冷启动首次加载直播时后台刷新，不阻塞启动；下载到临时文件成功后才替换，刷新失败保留旧 EPG 缓存；同一次运行内不重复下载
+            - EPG 跨组匹配：两组播放源同名频道，一组无 EPG 时自动复用另一组匹配到的 EPG（按频道名/tvg-name/display-name 别名匹配，忽略分隔符与高清/HD/综合等后缀差异），台标同样跨组复用
+            - EPG 解析修复：channel 下多个 display-name 别名全部读取，不再跳过第二个别名
             - 手机版（电视版暂缓）
   smoke:
     needs: build
