@@ -139,6 +139,9 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
 
     private void setTypeExpanded(boolean expanded) {
         mTypeExpanded = expanded;
+        // Fixed size + wrap_content height crashes Flexbox measure when
+        // the bar grows from one row to many (v5.6.16 smoke crash).
+        mBinding.type.setHasFixedSize(!expanded);
         if (expanded) {
             FlexboxLayoutManager manager = new FlexboxLayoutManager(getContext(), FlexDirection.ROW, FlexWrap.WRAP);
             mBinding.type.setLayoutManager(manager);

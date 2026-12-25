@@ -558,7 +558,10 @@ PYEOF
 )
 echo "CATEGORY expandXY=[$EXPAND_XY]"
 if [ -n "$EXPAND_XY" ]; then
+  adb logcat -c
   adb shell input tap $EXPAND_XY; sleep 3
+  adb logcat -d > category-log.txt || true
+  grep -A12 "FATAL EXCEPTION" category-log.txt || true
   adb exec-out screencap -p > "smoke-shots/category_expanded.png" || true
   adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; adb pull /sdcard/ui.xml /tmp/ui.xml > /dev/null 2>&1 || true
   if grep -q 'content-desc="收起分类"' /tmp/ui.xml; then
