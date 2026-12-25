@@ -28,12 +28,15 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 public class EpgParser {
 
     private static final String TAG = EpgParser.class.getSimpleName();
+
+    // URLs already refreshed in this process: EPG cache updates once per cold start.
+    private static final Set<String> REFRESHED_THIS_PROCESS = ConcurrentHashMap.newKeySet();
 
     private static OffsetDateTime parseFull(String source, ZoneId zoneId) {
         String s = source.trim();
@@ -59,14 +62,49 @@ public class EpgParser {
     public static void start(Live live, String url) throws Exception {
         long t0 = System.currentTimeMillis();
         File file = Path.epg(UrlUtil.path(url));
-        String reason = refreshReason(file);
-        boolean refresh = reason != null;
-        Log.i(TAG, "start url=" + url + " file=" + file.getName() + " refresh=" + refresh + (refresh ? " reason=" + reason : ""));
-        if (refresh) Download.create(url, file).get();
+        // Once per cold start (first parse in this process), refresh the EPG
+        // cache regardless of its age; later parses in the same process reuse it.
+        boolean refresh = REFRESHED_THIS_PROCESS.add(url);
+        Log.i(TAG, "start url=" + url + " file=" + file.getName() + " refresh=" + refresh + (refresh ? " reason=cold-start" : " reason=already-refreshed-this-process"));
+        boolean updated = refresh && downloadKeepingOld(url, file);
         boolean gzip = isGzip(file);
-        if (gzip) readGzip(live, file, refresh);
+        if (gzip) readGzip(live, file, updated);
         else readXml(live, file);
-        Log.i(TAG, "start done elapsed=" + (System.currentTimeMillis() - t0) + "ms");
+        Log.i(TAG, "start done elapsed=" + (System.currentTimeMillis() - t0) + "ms updated=" + updated);
+    }
+
+    // Download to a temp file and replace the cache only on success, so a
+    // failed refresh keeps the previous EPG cache usable.
+    private static boolean downloadKeepingOld(String url, File file) {
+        File tmp = new File(file.getParentFile(), file.getName() + ".tmp");
+        try {
+            Download.create(url, tmp).get();
+            if (!Path.exists(tmp) || tmp.length() == 0) throw new IOException("empty download");
+            if (!isGzip(tmp) && !looksLikeXml(tmp)) throw new IOException("not gzip/xml");
+            if (!tmp.renameTo(file)) {
+                // Cross-filesystem or target locked: copy over, then clean up.
+                java.nio.file.Files.copy(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                Path.clear(tmp);
+            }
+            Log.i(TAG, "epg cache updated file=" + file.getName() + " bytes=" + file.length());
+            return true;
+        } catch (Exception e) {
+            Path.clear(tmp);
+            Log.w(TAG, "epg refresh failed, keeping old cache file=" + file.getName() + " exists=" + Path.exists(file) + ": " + e.getMessage());
+            return false;
+        }
+    }
+
+    private static boolean looksLikeXml(File file) {
+        try (FileInputStream fis = new FileInputStream(file)) {
+            byte[] head = new byte[64];
+            int n = fis.read(head);
+            if (n <= 0) return false;
+            String text = new String(head, 0, n, java.nio.charset.StandardCharsets.UTF_8).trim();
+            return text.startsWith("<?xml") || text.startsWith("<tv");
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     public static Epg getEpg(String xml, String key, ZoneId zoneId) {
@@ -83,23 +121,12 @@ public class EpgParser {
         }
     }
 
-    private static String refreshReason(File file) {
-        if (!Path.exists(file)) return "file-missing";
-        if (!isToday(file.lastModified())) return "not-today";
-        if (System.currentTimeMillis() - file.lastModified() > TimeUnit.HOURS.toMillis(6)) return "older-than-6h";
-        return null;
-    }
-
     private static boolean isGzip(File file) {
         try (FileInputStream fis = new FileInputStream(file)) {
             return (fis.read() | (fis.read() << 8)) == 0x8B1F;
         } catch (IOException e) {
             return false;
         }
-    }
-
-    private static boolean isToday(long millis) {
-        return LocalDate.ofInstant(Instant.ofEpochMilli(millis), ZoneId.systemDefault()).equals(LocalDate.now());
     }
 
     private static void readGzip(Live live, File file, boolean refresh) throws Exception {
