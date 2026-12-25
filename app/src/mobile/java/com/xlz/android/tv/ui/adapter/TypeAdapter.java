@@ -9,7 +9,10 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.xlz.android.tv.R;
 import com.xlz.android.tv.bean.Class;
 import com.xlz.android.tv.bean.Result;
+import com.google.android.material.textview.MaterialTextView;
+
 import com.xlz.android.tv.databinding.AdapterTypeBinding;
+import com.xlz.android.tv.databinding.AdapterTypePanelBinding;
 import com.xlz.android.tv.utils.ResUtil;
 
 import java.util.ArrayList;
@@ -19,9 +22,18 @@ public class TypeAdapter extends RecyclerView.Adapter<TypeAdapter.ViewHolder> {
 
     private final OnClickListener listener;
     private final List<Class> mItems;
+    private final boolean panel;
 
     public TypeAdapter(OnClickListener listener) {
+        this(listener, false);
+    }
+
+    // Panel items use an equal-width grid cell layout so every chip in
+    // the expanded category panel lines up in neat rows and columns,
+    // instead of wrap-content chips of varying width packed by flexbox.
+    public TypeAdapter(OnClickListener listener, boolean panel) {
         this.listener = listener;
+        this.panel = panel;
         this.mItems = new ArrayList<>();
     }
 
@@ -67,24 +79,26 @@ public class TypeAdapter extends RecyclerView.Adapter<TypeAdapter.ViewHolder> {
     @NonNull
     @Override
     public ViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        return new ViewHolder(AdapterTypeBinding.inflate(LayoutInflater.from(parent.getContext()), parent, false));
+        LayoutInflater inflater = LayoutInflater.from(parent.getContext());
+        if (panel) return new ViewHolder(AdapterTypePanelBinding.inflate(inflater, parent, false).text);
+        return new ViewHolder(AdapterTypeBinding.inflate(inflater, parent, false).text);
     }
 
     @Override
     public void onBindViewHolder(@NonNull ViewHolder holder, int position) {
         Class item = mItems.get(position);
-        holder.binding.text.setText(item.getTypeName());
-        holder.binding.text.setSelected(item.isSelected());
-        holder.binding.text.setOnClickListener(v -> listener.onItemClick(position, item));
+        holder.text.setText(item.getTypeName());
+        holder.text.setSelected(item.isSelected());
+        holder.text.setOnClickListener(v -> listener.onItemClick(position, item));
     }
 
     public class ViewHolder extends RecyclerView.ViewHolder {
 
-        private final AdapterTypeBinding binding;
+        private final MaterialTextView text;
 
-        ViewHolder(@NonNull AdapterTypeBinding binding) {
-            super(binding.getRoot());
-            this.binding = binding;
+        ViewHolder(@NonNull MaterialTextView text) {
+            super(text);
+            this.text = text;
         }
     }
 }

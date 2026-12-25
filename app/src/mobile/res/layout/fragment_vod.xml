@@ -76,14 +76,14 @@
             android:id="@+id/typePanel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:maxHeight="240dp"
             android:clipChildren="false"
             android:clipToPadding="false"
-            android:paddingStart="8dp"
-            android:paddingEnd="8dp"
+            android:paddingStart="12dp"
+            android:paddingTop="4dp"
+            android:paddingEnd="12dp"
             android:paddingBottom="12dp"
             android:visibility="gone"
-            tools:listitem="@layout/adapter_type"
+            tools:listitem="@layout/adapter_type_panel"
             tools:visibility="visible" />
 
     </com.google.android.material.appbar.AppBarLayout>

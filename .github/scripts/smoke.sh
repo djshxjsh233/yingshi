@@ -565,6 +565,29 @@ if [ -n "$EXPAND_XY" ]; then
   adb exec-out screencap -p > "smoke-shots/category_expanded.png" || true
   adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; adb pull /sdcard/ui.xml /tmp/ui.xml > /dev/null 2>&1 || true
   if grep -q 'content-desc="收起分类"' /tmp/ui.xml; then
+    # Grid regularity: expanded panel chips must be equal width,
+    # aligned in at most 4 columns, rows not overlapping/crowded.
+    EXPAND_Y=$(echo $EXPAND_XY | awk '{print $2}')
+    GRID=$(EXPAND_Y=$EXPAND_Y python3 - <<'PYEOF2'
+import os, re
+t = open('/tmp/ui.xml', encoding='utf-8', errors='replace').read()
+ey = int(os.environ['EXPAND_Y'])
+chips = []
+for m in re.finditer(r'text="([^"]+)"[^>]*clickable="true"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', t):
+    x1, y1, x2, y2 = map(int, m.groups()[1:])
+    if y1 > ey + 20 and x2 - x1 > 100:
+        chips.append((x1, y1, x2, y2))
+widths = [c[2] - c[0] for c in chips]
+lefts = sorted({c[0] for c in chips})
+tops = sorted({c[1] for c in chips})
+heights = [c[3] - c[1] for c in chips]
+pitch = min([b - a for a, b in zip(tops, tops[1:])], default=0)
+ok = len(chips) >= 8 and max(widths) - min(widths) <= 2 and len(lefts) <= 4 and pitch > max(heights)
+print(f"chips={len(chips)} width={min(widths) if widths else 0}-{max(widths) if widths else 0} cols={len(lefts)} rows={len(tops)} pitch={pitch} height={max(heights) if heights else 0} {'OK' if ok else 'BAD'}")
+PYEOF2
+)
+    echo "CATEGORY_GRID $GRID"
+    case "$GRID" in *OK) echo "PASS category_grid"; PASS=$((PASS+1));; *) echo "FAIL category_grid"; FAIL=$((FAIL+1));; esac
     adb shell input tap $EXPAND_XY; sleep 3
     adb exec-out screencap -p > "smoke-shots/category_recollapsed.png" || true
     adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1; adb pull /sdcard/ui.xml /tmp/ui.xml > /dev/null 2>&1 || true

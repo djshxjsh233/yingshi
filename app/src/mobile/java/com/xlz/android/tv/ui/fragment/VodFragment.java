@@ -15,9 +15,7 @@ import androidx.lifecycle.ViewModelProvider;
 import androidx.viewbinding.ViewBinding;
 import androidx.viewpager.widget.ViewPager;
 
-import com.google.android.flexbox.FlexDirection;
-import com.google.android.flexbox.FlexWrap;
-import com.google.android.flexbox.FlexboxLayoutManager;
+import androidx.recyclerview.widget.GridLayoutManager;
 
 import com.xlz.android.tv.R;
 import com.xlz.android.tv.api.config.VodConfig;
@@ -132,8 +130,8 @@ public class VodFragment extends BaseFragment implements ConfigListener, SiteLis
         mBinding.type.setAdapter(mAdapter = new TypeAdapter(this));
         mBinding.typePanel.setHasFixedSize(false);
         mBinding.typePanel.setItemAnimator(null);
-        mBinding.typePanel.setLayoutManager(new FlexboxLayoutManager(getContext(), FlexDirection.ROW, FlexWrap.WRAP));
-        mBinding.typePanel.setAdapter(mPanelAdapter = new TypeAdapter(this));
+        mBinding.typePanel.setLayoutManager(new GridLayoutManager(getContext(), 4));
+        mBinding.typePanel.setAdapter(mPanelAdapter = new TypeAdapter(this, true));
         mBinding.pager.setAdapter(new PageAdapter(getChildFragmentManager()));
     }
 
