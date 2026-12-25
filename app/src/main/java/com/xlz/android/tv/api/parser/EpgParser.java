@@ -160,7 +160,39 @@ public class EpgParser {
                 }
             }
         }
+        // Numbered CCTV channels are often named with their category in one
+        // group and bare in the other (CCTV-2财经 vs CCTV-2, CCTV-5体育 vs
+        // CCTV5高清). Strip the category only when what remains is exactly
+        // cctv<digits>, so distinct channels (CCTV-5 vs CCTV-5+) stay apart.
+        for (String suffix : new String[]{"财经", "体育", "新闻", "军事", "农业", "科教", "戏曲", "音乐", "少儿", "纪录", "综艺", "电影", "电视剧", "社会与法", "中文国际"}) {
+            if (s.endsWith(suffix) && s.substring(0, s.length() - suffix.length()).matches("cctv\\d+")) {
+                return s.substring(0, s.length() - suffix.length());
+            }
+        }
+        // 央视一套 / 中央五台 style names map to the numbered CCTV channel.
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^(?:央视|中央)([一二三四五六七八九十]+)[套台]$").matcher(s);
+        if (m.matches()) {
+            int n = chineseNumeral(m.group(1));
+            if (n > 0) return "cctv" + n;
+        }
         return s;
+    }
+
+    private static int chineseNumeral(String s) {
+        String digits = "一二三四五六七八九";
+        if (s.equals("十")) return 10;
+        if (s.startsWith("十") && s.length() == 2) return 10 + digits.indexOf(s.charAt(1)) + 1;
+        if (s.length() == 1) return digits.indexOf(s.charAt(0)) + 1;
+        return 0;
+    }
+
+    private static List<String> aliasesOfName(String raw) {
+        List<String> aliases = new ArrayList<>();
+        if (raw == null || raw.isEmpty()) return aliases;
+        aliases.add(raw);
+        String normalized = normalize(raw);
+        if (!normalized.isEmpty() && !aliases.contains(normalized)) aliases.add(normalized);
+        return aliases;
     }
 
     private static List<String> aliasesOf(Channel channel) {
@@ -191,6 +223,7 @@ public class EpgParser {
     private static ProgrammeResult processProgramme(XmlData data, Map<String, Channel> liveChannelMap, ZoneId zoneId) {
         Map<String, Map<String, Epg>> epgMap = new HashMap<>();
         Map<String, String> srcMap = new HashMap<>();
+        Map<String, Set<String>> xmlAliasMap = new HashMap<>();
         Map<String, Channel> channelCache = new HashMap<>();
         Set<String> channelMiss = new HashSet<>();
         int skipped = 0;
@@ -217,20 +250,25 @@ public class EpgParser {
             epgMap.computeIfAbsent(liveTvgId, k -> new HashMap<>())
                     .computeIfAbsent(programmeDate, d -> Epg.create(liveTvgId, d))
                     .getList().add(getEpgData(startDate, endDate, zoneId, programme));
-            if (!srcMap.containsKey(liveTvgId)) {
+            if (!xmlAliasMap.containsKey(liveTvgId)) {
+                // Remember every name the EPG itself uses for this channel
+                // (xml id + all display-names). When the xml id matched one
+                // group directly, the same channel in another group may only
+                // be reachable through a display-name alias (CCTV-2财经), so
+                // these aliases must join the cross-group bind index.
+                Set<String> aliases = new HashSet<>(aliasesOfName(xmlChannelId));
                 List<Tv.Channel> xmlChannels = data.map.get(xmlChannelId);
                 if (xmlChannels != null) {
                     for (Tv.Channel ch : xmlChannels) {
-                        if (ch.hasSrc()) {
-                            srcMap.put(liveTvgId, ch.getSrc());
-                            break;
-                        }
+                        for (Tv.DisplayName displayName : ch.getDisplayName()) aliases.addAll(aliasesOfName(displayName.getText()));
+                        if (ch.hasSrc() && !srcMap.containsKey(liveTvgId)) srcMap.put(liveTvgId, ch.getSrc());
                     }
                 }
+                xmlAliasMap.put(liveTvgId, aliases);
             }
         }
         Log.i(TAG, "processProgramme skipped(no match)=" + skipped + " matched channels=" + epgMap.size());
-        return new ProgrammeResult(epgMap, srcMap);
+        return new ProgrammeResult(epgMap, srcMap, xmlAliasMap);
     }
 
     private static Channel findTargetChannel(String xmlChannelId, Map<String, Channel> liveChannelMap, Map<String, List<Tv.Channel>> xmlChannelIdMap) {
@@ -273,7 +311,10 @@ public class EpgParser {
             Map<String, Epg> dateMap = result.epgMap.get(channel.getTvgId());
             String src = result.srcMap.get(channel.getTvgId());
             if (dateMap == null && src == null) continue;
-            for (String alias : aliasesOf(channel)) {
+            Set<String> aliases = new HashSet<>(aliasesOf(channel));
+            Set<String> xmlAliases = result.xmlAliasMap.get(channel.getTvgId());
+            if (xmlAliases != null) aliases.addAll(xmlAliases);
+            for (String alias : aliases) {
                 if (dateMap != null) epgByAlias.putIfAbsent(alias, dateMap);
                 if (src != null) srcByAlias.putIfAbsent(alias, src);
             }
@@ -348,10 +389,12 @@ public class EpgParser {
 
         Map<String, Map<String, Epg>> epgMap;
         Map<String, String> srcMap;
+        Map<String, Set<String>> xmlAliasMap;
 
-        public ProgrammeResult(Map<String, Map<String, Epg>> epgMap, Map<String, String> srcMap) {
+        public ProgrammeResult(Map<String, Map<String, Epg>> epgMap, Map<String, String> srcMap, Map<String, Set<String>> xmlAliasMap) {
             this.epgMap = epgMap;
             this.srcMap = srcMap;
+            this.xmlAliasMap = xmlAliasMap;
         }
     }
 }

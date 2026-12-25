@@ -85,8 +85,8 @@ jobs:
           files: dist/mobile-arm64_v8a.apk
           body: |
             ## 本版改动
-            - EPG 跨组匹配：两组播放源同名频道，一组无 EPG 时自动复用另一组匹配到的 EPG（按频道名/tvg-name/display-name 别名匹配，忽略分隔符与高清/HD/综合等后缀差异），台标同样跨组复用
-            - EPG 解析修复：channel 下多个 display-name 别名全部读取，不再跳过第二个别名
+            - EPG 跨组匹配补漏（复核 v5.6.14 合成双源实证发现）：EPG 的 channel id 直接命中第二组时，display-name 别名此前没进跨组索引，第一组频道名带「财经/体育」等类别后缀（CCTV-2财经、CCTV-5体育）仍拿不到节目单；现 display-name 别名全部参与跨组复用，CCTV 数字台类别后缀与「央视一套/中央五台」命名也归一匹配，台标同样跨组复用
+            - 合成双源实证：第一组 6 个频道（央视源命名、无 EPG）全部拿到第二组（咪咕）节目单，CCTV-5+ 与湖北卫视不串台
             - 手机版（电视版暂缓）
   smoke:
     needs: build
