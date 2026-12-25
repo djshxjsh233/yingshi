@@ -16,15 +16,26 @@ for name in hevc_dts.mkv av1_opus.mp4 mpeg4_mp3.avi h264_aac.flv vp9_opus.webm m
   adb shell am force-stop com.xlz.android.tv
   adb logcat -c
   adb shell am start -a android.intent.action.VIEW -d "file://$f" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
-  sleep 14
-  LOG=$(adb logcat -d | grep -E "MpvEngine" || true)
+  # Poll for firstFrame: cold config/EPG loading can delay the player well
+  # past a fixed sleep on a slow emulator (no MpvEngine log at all then).
+  LOG=""
+  for i in $(seq 1 15); do
+    sleep 2
+    LOG=$(adb logcat -d | grep -E "MpvEngine" || true)
+    echo "$LOG" | grep -q "mpv firstFrame" && break
+  done
   if ! echo "$LOG" | grep -q "mpv firstFrame"; then
-    echo "retry $name (firstFrame not seen in 14s)"
-    adb shell am force-stop com.xlz.android.tv
+    # Retry without force-stop: killing the process restarts cold config
+    # loading and repeats the same miss; BACK + re-issue keeps it warm.
+    echo "retry $name (firstFrame not seen in 30s)"
+    adb shell input keyevent KEYCODE_BACK; sleep 3
     adb logcat -c
     adb shell am start -a android.intent.action.VIEW -d "file://$f" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
-    sleep 20
-    LOG=$(adb logcat -d | grep -E "MpvEngine" || true)
+    for i in $(seq 1 15); do
+      sleep 2
+      LOG=$(adb logcat -d | grep -E "MpvEngine" || true)
+      echo "$LOG" | grep -q "mpv firstFrame" && break
+    done
   fi
   adb exec-out screencap -p > "smoke-shots/${name}.png" || true
   echo "$LOG" | tail -5
