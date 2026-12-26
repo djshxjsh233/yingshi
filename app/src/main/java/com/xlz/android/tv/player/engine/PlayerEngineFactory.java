@@ -1,9 +1,11 @@
 package com.xlz.android.tv.player.engine;
 
 import android.os.Build;
+import android.provider.Settings;
 
 import androidx.media3.common.Player;
 
+import com.xlz.android.tv.App;
 import com.xlz.android.tv.player.media.PlaySpec;
 import com.xlz.android.tv.player.mpv.MpvPlayerEngine;
 
@@ -17,8 +19,14 @@ public final class PlayerEngineFactory {
      * devices to verify its decoding path.
      */
     public static boolean useSystemEngine() {
-        return Build.VERSION.SDK_INT < 21
-                || "1".equals(System.getProperty("tv.forceSystemEngine"));
+        if (Build.VERSION.SDK_INT < 21) return true;
+        if ("1".equals(System.getProperty("tv.forceSystemEngine"))) return true;
+        try {
+            // adb shell settings put global tv_force_system_engine 1
+            return Settings.Global.getInt(App.get().getContentResolver(), "tv_force_system_engine", 0) == 1;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     public static PlayerEngine create(int decode, Player.Listener listener) {

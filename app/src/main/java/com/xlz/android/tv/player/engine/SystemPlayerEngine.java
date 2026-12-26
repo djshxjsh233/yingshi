@@ -118,6 +118,7 @@ public class SystemPlayerEngine implements PlayerEngine {
                 playbackState = Player.STATE_READY;
                 if (playWhenReady) p.start();
                 firstFrame = true;
+                Log.i(TAG, "firstFrame prepared " + p.getVideoWidth() + "x" + p.getVideoHeight());
                 player.invalidate();
             });
             mp.setOnInfoListener((p, what, extra) -> {
@@ -127,6 +128,7 @@ public class SystemPlayerEngine implements PlayerEngine {
                 } else if (what == MediaPlayer.MEDIA_INFO_BUFFERING_END
                         || what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
                     if (prepared) playbackState = Player.STATE_READY;
+                    if (!firstFrame) Log.i(TAG, "firstFrame rendering start");
                     firstFrame = true;
                 } else if (what == MediaPlayer.MEDIA_INFO_VIDEO_TRACK_LAGGING) {
                     Log.w(TAG, "video track lagging");

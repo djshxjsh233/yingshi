@@ -99,6 +99,7 @@ jobs:
             - 电视版（leanback）正式发布：最低支持 Android 4.4（API 19），32 位（armeabi-v7a）+ 64 位（arm64-v8a）双包，横屏遥控器界面，手机也能装（横屏版）
             - Android 4.x 上 libmpv 无法加载，自动切换系统播放器（平台 MediaCodec 硬解）；Android 5.0+ 电视仍用完整 libmpv 内核
             - 手机版保持 minSdk 26 / arm64 不变
+            - 修复电视版主页启动时 DLNA 服务异常拖垮主页的问题（v5.6.21 电视版别装，装这版）
   smoke:
     needs: build
     runs-on: ubuntu-latest

@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.ServiceConnection;
 import android.os.Build;
 import android.os.IBinder;
+import android.util.Log;
 
 import androidx.core.app.NotificationCompat;
 import androidx.media3.common.C;
@@ -58,7 +59,11 @@ public class DLNARendererService extends AndroidUpnpServiceImpl implements Servi
     private boolean bound;
 
     public static void start(Context context) {
-        context.startService(new Intent(context, DLNARendererService.class));
+        try {
+            context.startService(new Intent(context, DLNARendererService.class));
+        } catch (Throwable e) {
+            Log.w("DLNARenderer", "start failed", e);
+        }
     }
 
     public static void stop(Context context) {
@@ -75,8 +80,13 @@ public class DLNARendererService extends AndroidUpnpServiceImpl implements Servi
         super.onCreate();
         Notification notification = new NotificationCompat.Builder(this, Notify.DEFAULT).setSmallIcon(R.drawable.ic_notification).setContentTitle(getString(R.string.app_name)).setSilent(true).build();
         startForeground(Notify.ID + 1, notification);
-        upnpService.startup();
-        registerLocalDevice();
+        try {
+            upnpService.startup();
+            registerLocalDevice();
+        } catch (Throwable e) {
+            // DLNA is optional; never let UPnP/Jetty failures crash the TV home screen.
+            Log.w("DLNARenderer", "upnp startup failed", e);
+        }
     }
 
     private void registerLocalDevice() {
