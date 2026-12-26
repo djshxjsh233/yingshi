@@ -155,6 +155,7 @@ jobs:
           script: bash .github/scripts/smoke.sh
 
       - name: Emulator smoke TV leanback (landscape launch + play + back)
+        if: always()
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
