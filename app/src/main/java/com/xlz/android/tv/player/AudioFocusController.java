@@ -7,6 +7,7 @@ import android.content.IntentFilter;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -77,16 +78,22 @@ public final class AudioFocusController {
         this.host = host;
         this.focusListener = this::onFocusChange;
         this.audioManager = (AudioManager) this.context.getSystemService(Context.AUDIO_SERVICE);
-        AudioAttributes attributes = new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
-                .build();
-        this.focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(attributes)
-                .setOnAudioFocusChangeListener(focusListener, new Handler(Looper.getMainLooper()))
-                .setWillPauseWhenDucked(false)
-                .setAcceptsDelayedFocusGain(true)
-                .build();
+        // AudioFocusRequest/AudioAttributes are API 26/21; Android 4.x
+        // TV boxes use the legacy stream-based focus API below.
+        if (Build.VERSION.SDK_INT >= 26) {
+            AudioAttributes attributes = new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                    .build();
+            this.focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(attributes)
+                    .setOnAudioFocusChangeListener(focusListener, new Handler(Looper.getMainLooper()))
+                    .setWillPauseWhenDucked(false)
+                    .setAcceptsDelayedFocusGain(true)
+                    .build();
+        } else {
+            this.focusRequest = null;
+        }
     }
 
     /** Playback is wanted (manual play or a new stream): request focus. */
@@ -144,7 +151,8 @@ public final class AudioFocusController {
             switch (action) {
                 case REQUEST_FOCUS -> requestFocus();
                 case ABANDON_FOCUS -> {
-                    audioManager.abandonAudioFocusRequest(focusRequest);
+                    if (focusRequest != null) audioManager.abandonAudioFocusRequest(focusRequest);
+                    else audioManager.abandonAudioFocus(focusListener);
                     Log.i(TAG, "focus abandoned");
                 }
                 case PAUSE -> {
@@ -171,7 +179,10 @@ public final class AudioFocusController {
     }
 
     private void requestFocus() {
-        int result = audioManager.requestAudioFocus(focusRequest);
+        int result = focusRequest != null
+                ? audioManager.requestAudioFocus(focusRequest)
+                : audioManager.requestAudioFocus(focusListener,
+                        AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN);
         AudioFocusPolicy.RequestResult mapped = switch (result) {
             case AudioManager.AUDIOFOCUS_REQUEST_GRANTED -> AudioFocusPolicy.RequestResult.GRANTED;
             case AudioManager.AUDIOFOCUS_REQUEST_DELAYED -> AudioFocusPolicy.RequestResult.DELAYED;

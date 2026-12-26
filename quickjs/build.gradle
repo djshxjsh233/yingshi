@@ -8,7 +8,8 @@ android {
     compileSdk libs.versions.compileSdk.get().toInteger()
 
     defaultConfig {
-        minSdk libs.versions.minSdk.get().toInteger()
+        minSdk 19
+        multiDexEnabled true
         targetSdk libs.versions.targetSdk.get().toInteger()
     }
 

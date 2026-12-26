@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-sdk tools:overrideLibrary="androidx.lifecycle.lifecycle.viewmodel.anchor,androidx.customview,androidx.annotation.experimental,androidx.lifecycle.ktx,androidx.lifecycle.livedata,androidx.lifecycle.livedata.core.ktx,androidx.lifecycle.viewmodel.ktx,androidx.savedstate.ktx,androidx.biometric,com.xlz.chaquo,com.forcetech,com.p2p,com.ghost.thunder,com.tvbus.engine,com.permissionx.guolindev,androidx.appcompat,androidx.appcompat.resources,androidx.constraintlayout.widget,androidx.core,androidx.core.ktx,androidx.core.splashscreen,androidx.core.viewtree,androidx.dynamicanimation,androidx.fragment,androidx.fragment.ktx,androidx.graphics.shapes,androidx.leanback,androidx.leanback.widget,androidx.lifecycle.livedata.core,androidx.lifecycle.process,androidx.lifecycle.runtime,androidx.lifecycle.service,androidx.lifecycle.viewmodel,androidx.lifecycle.viewmodel.savedstate,androidx.media3.common,androidx.media3.database,androidx.media3.datasource,androidx.media3.session,androidx.media3.ui,androidx.palette,androidx.profileinstaller,androidx.recyclerview,androidx.room,androidx.savedstate,androidx.sqlite.db,androidx.sqlite.db.framework,androidx.startup,androidx.swiperefreshlayout,androidx.tracing,com.bumptech.glide,com.bumptech.glide.disklrucache,com.bumptech.glide.gifdecoder,com.bumptech.glide.integration.avif,com.bumptech.glide.integration.okhttp,com.google.android.material,com.whl.quickjs.android,dev.jdtech.mpv,okhttp.okhttp3,pl.droidsonroids.gif,third_party.libavif" />
 
     <uses-feature
         android:name="android.hardware.touchscreen"

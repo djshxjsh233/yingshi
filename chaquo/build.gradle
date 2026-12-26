@@ -9,7 +9,9 @@ android {
     compileSdk libs.versions.compileSdk.get().toInteger()
 
     defaultConfig {
-        minSdk libs.versions.minSdk.get().toInteger()
+        // Chaquopy 17 requires API 24+; TV flavor overrides the library
+        // minSdk and Python spiders simply do not load on Android 4.x.
+        minSdk 26
         targetSdk libs.versions.targetSdk.get().toInteger()
         python {
             version = "3.10"

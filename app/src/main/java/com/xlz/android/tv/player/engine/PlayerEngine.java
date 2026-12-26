@@ -91,6 +91,7 @@ public interface PlayerEngine {
     }
 
     enum Type {
-        MPV
+        MPV,
+        SYSTEM
     }
 }

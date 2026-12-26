@@ -16,8 +16,8 @@ android {
         applicationId "com.xlz.android.tv"
         minSdk libs.versions.minSdk.get().toInteger()
         targetSdk libs.versions.targetSdk.get().toInteger()
-        versionCode 580
-        versionName "5.6.20"
+        versionCode 581
+        versionName "5.6.21"
         javaCompileOptions {
             annotationProcessorOptions {
                 arguments = ["room.schemaLocation": "$projectDir/schemas".toString(), "eventBusIndex": "com.xlz.android.tv.event.EventIndex"]
@@ -30,6 +30,8 @@ android {
     productFlavors {
         leanback {
             dimension "mode"
+            minSdk 19
+            multiDexEnabled true
         }
         mobile {
             dimension "mode"
@@ -77,6 +79,19 @@ android {
         exclude group: 'com.android.support'
         resolutionStrategy {
             force libs.okhttp
+            // TV (leanback, minSdk 19): Jetty 9.4.58 uses MethodHandle.invokeExact
+            // which D8 only supports from API 26; pin the last Java 8 era Jetty.
+            if (name.startsWith('leanback')) {
+                force 'org.eclipse.jetty:jetty-server:9.3.27.v20190418',
+                        'org.eclipse.jetty:jetty-servlet:9.3.27.v20190418',
+                        'org.eclipse.jetty:jetty-util:9.3.27.v20190418',
+                        'org.eclipse.jetty:jetty-http:9.3.27.v20190418',
+                        'org.eclipse.jetty:jetty-io:9.3.27.v20190418',
+                        'org.eclipse.jetty:jetty-security:9.3.27.v20190418',
+                        'org.eclipse.jetty:jetty-client:9.3.27.v20190418',
+                        'org.eclipse.jetty:jetty-xml:9.3.27.v20190418',
+                        'org.eclipse.jetty:jetty-util-ajax:9.3.27.v20190418'
+            }
         }
     }
 

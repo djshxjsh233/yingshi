@@ -43,14 +43,15 @@ jobs:
       - name: Unit tests
         run: ./gradlew :app:testMobileArm64_v8aDebugUnitTest --no-daemon
 
-      - name: Build APK (mobile + leanback arm64, mobile x86_64 for smoke)
-        run: ./gradlew assembleMobileArm64_v8aRelease assembleLeanbackArm64_v8aRelease assembleMobileX86_64Debug --no-daemon
+      - name: Build APK (mobile arm64 + TV leanback arm64/v7a minSdk19, x86_64 for smoke)
+        run: ./gradlew assembleMobileArm64_v8aRelease assembleLeanbackArm64_v8aRelease assembleLeanbackArmeabi_v7aRelease assembleMobileX86_64Debug assembleLeanbackX86_64Debug --no-daemon
 
       - name: Verify APK contents and signature
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/mobileArm64_v8a/release/*.apk dist/
           cp app/build/outputs/apk/leanbackArm64_v8a/release/*.apk dist/
+          cp app/build/outputs/apk/leanbackArmeabi_v7a/release/*.apk dist/
           ls -la dist/
           for apk in dist/*.apk; do
             echo "== $apk"
@@ -73,6 +74,13 @@ jobs:
           path: app/build/outputs/apk/mobileX86_64/debug/*.apk
           if-no-files-found: error
 
+      - name: Upload TV smoke APK
+        uses: actions/upload-artifact@v5
+        with:
+          name: tv-leanback-smoke-apk
+          path: app/build/outputs/apk/leanbackX86_64/debug/*.apk
+          if-no-files-found: error
+
       - name: Read version
         id: ver
         run: echo "name=v$(grep -oP 'versionName "\K[^"]+' app/build.gradle)" >> $GITHUB_OUTPUT
@@ -82,11 +90,15 @@ jobs:
         with:
           tag_name: ${{ steps.ver.outputs.name }}
           name: 影视 ${{ steps.ver.outputs.name }}
-          files: dist/mobile-arm64_v8a.apk
+          files: |
+            dist/mobile-arm64_v8a.apk
+            dist/leanback-arm64_v8a.apk
+            dist/leanback-armeabi_v7a.apk
           body: |
             ## 本版改动
-            - 分类展开面板排版优化：等宽 4 列网格、行列对齐、间距规范，不再挤成一团参差不齐
-            - 手机版（电视版暂缓）
+            - 电视版（leanback）正式发布：最低支持 Android 4.4（API 19），32 位（armeabi-v7a）+ 64 位（arm64-v8a）双包，横屏遥控器界面，手机也能装（横屏版）
+            - Android 4.x 上 libmpv 无法加载，自动切换系统播放器（平台 MediaCodec 硬解）；Android 5.0+ 电视仍用完整 libmpv 内核
+            - 手机版保持 minSdk 26 / arm64 不变
   smoke:
     needs: build
     runs-on: ubuntu-latest
@@ -99,6 +111,12 @@ jobs:
         with:
           name: tv-smoke-apk
           path: smoke-apk
+
+      - name: Download TV smoke APK
+        uses: actions/download-artifact@v5
+        with:
+          name: tv-leanback-smoke-apk
+          path: smoke-tv-apk
 
       - name: Generate format samples
         run: |
@@ -135,6 +153,14 @@ jobs:
           profile: pixel_6
           script: bash .github/scripts/smoke.sh
 
+      - name: Emulator smoke TV leanback (landscape launch + play + back)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_6
+          script: bash .github/scripts/smoke-tv.sh
+
       - name: Upload smoke evidence
         if: always()
         uses: actions/upload-artifact@v5
@@ -142,5 +168,6 @@ jobs:
           name: smoke-evidence
           path: |
             smoke-shots/
+            smoke-tv-shots/
             smoke-log.txt
           if-no-files-found: ignore
