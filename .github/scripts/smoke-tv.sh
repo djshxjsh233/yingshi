@@ -9,6 +9,8 @@ APK=$(ls smoke-tv-apk/*.apk | head -1)
 echo "install $APK"
 adb install -r "$APK" || exit 1
 adb shell appops set --uid com.xlz.android.tv MANAGE_EXTERNAL_STORAGE allow || true
+adb shell pm grant com.xlz.android.tv android.permission.POST_NOTIFICATIONS || true
+adb shell pm grant com.xlz.android.tv android.permission.RECORD_AUDIO || true
 adb push samples /sdcard/Download/tv-samples || true
 adb logcat -c
 echo "=== launch leanback Home (landscape)"
@@ -24,10 +26,10 @@ if echo "$TOP" | grep -q CrashActivity; then
   exit 1
 fi
 play_sample() {
-  local tag="$1" expect="$2"
+  local tag="$1" expect="$2" file="${3:-h264_aac.flv}"
   echo "=== play sample ($tag)"
   adb logcat -c
-  adb shell am start -a android.intent.action.VIEW -d "file:///sdcard/Download/tv-samples/h264_aac.flv" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
+  adb shell am start -a android.intent.action.VIEW -d "file:///sdcard/Download/tv-samples/$file" -t "video/*" -n com.xlz.android.tv/.ui.activity.HomeActivity > /dev/null
   local LOG=""
   for i in $(seq 1 15); do
     sleep 2
@@ -58,6 +60,6 @@ sleep 2
 adb shell am start -n com.xlz.android.tv/.ui.activity.HomeActivity
 sleep 15
 adb exec-out screencap -p > smoke-tv-shots/home-system.png || true
-play_sample system SystemEngine
+play_sample system SystemEngine h264_aac.mp4
 adb shell settings put global tv_force_system_engine 0
 echo "TV SMOKE PASS"
